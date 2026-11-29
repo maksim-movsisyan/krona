@@ -14,7 +14,13 @@ All types store their values directly, default to zero, and are trivially copyab
 
 `Vector3`, `Matrix3`, and `SymmetricTensor3` support `+`, `-`, unary `-`, multiplication by a scalar on either side, division by a scalar, and compound assignments `+=`, `-=`, `*=`, `/=`. Compound assignments retain the destination precision. Division requires a nonzero divisor. Other arithmetic follows ordinary floating-point rules and may produce nonfinite results; `isfinite(value)` is available for these three types.
 
-## Use and precision
+## Contents
+
+- [1. Use and precision](#1-use-and-precision)
+- [2. SPD inverse contract](#2-spd-inverse-contract)
+- [3. Execution and dependencies](#3-execution-and-dependencies)
+
+## 1. Use and precision
 
 Inside a host function or device kernel:
 
@@ -45,7 +51,7 @@ Mixed binary operations use `std::common_type_t` of their operand scalar types. 
 
 Symmetric off-diagonal entries are stored **once, without a factor of two**. `s(0,1)` and `s(1,0)` access the same `xy` member. `double_contract(s,t)` computes the full sum over matrix entries, including twice each off-diagonal product. `quadratic_form(s,v)` computes `v.dot(s*v)`. Symmetric storage does not imply positive definiteness.
 
-## SPD inverse contract
+## 2. SPD inverse contract
 
 The same `inverse_spd(input, output, tolerance)` interface accepts:
 
@@ -61,7 +67,7 @@ Full matrices must be exactly symmetric and every input entry must be finite. Th
 
 `false` means invalid input/tolerance, a rejected Cholesky pivot or a nonfinite inverse. Output is unchanged on failure. Extreme numerical scales can cause failure through intermediate overflow. A successful result is finite; the threshold does not guarantee a particular condition number or forward error. The caller decides whether failure needs a fallback or a fatal application error.
 
-## Execution and dependencies
+## 3. Execution and dependencies
 
 Operations are host/device callable and compute directly in the caller's context. They allocate no dynamic storage, launch no kernels, copy no external buffers, perform no MPI calls and introduce no synchronization. The module depends on Kokkos headers/math support, with no dependency on KRONA's configuration, execution-space selection, fields, mesh or linear algebra backend. Host arithmetic requires neither MPI nor Kokkos initialization.
 

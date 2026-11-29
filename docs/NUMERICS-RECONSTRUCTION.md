@@ -4,7 +4,14 @@ The reconstruction module evaluates a field at a face point. An inner face has t
 
 Include `krona/numerics/reconstruction/reconstruction.hpp` for the built-in formulas, field adapters, and limiter preparation. Include `krona/numerics/reconstruction/stencil_data.hpp` and link `krona::reconstruction_mesh` when using the mesh adapter. For explicit geometry or a custom stencil, link `krona::reconstruction`.
 
-## Formulas and their inputs
+## Contents
+
+- [1. Formulas and their inputs](#1-formulas-and-their-inputs)
+- [2. Evaluate a face](#2-evaluate-a-face)
+- [3. Prepare and use cell factors](#3-prepare-and-use-cell-factors)
+- [4. Quadratic and QUICK](#4-quadratic-and-quick)
+
+## 1. Formulas and their inputs
 
 Include `schemes.hpp` for all built-in formulas, or a header under `schemes/` for one family. `polynomial.hpp` covers constant, linear, and quadratic profiles. `line.hpp` covers MUSCL and TVD, `quick.hpp` contains QUICK and its weights, and `limited.hpp` applies prepared cell factors.
 
@@ -23,7 +30,7 @@ Pass cell values in component order. Use `fields::pack(...)` for scalar views, m
 
 TVD and MUSCL can use `NoSkewCorrection{}` or the default `LinearSkewCorrection{}`. The default shifts the line result to the actual face point using the local gradient. TVD limits the line term. A cell limiter can bound the full increment, including the skew correction, at its evaluation points. The familiar uniform one-dimensional MUSCL values of kappa refer to particular choices of sampling. Quadratic exactness on a general 3D mesh requires multidimensional geometry and derivatives.
 
-## Evaluate a face
+## 2. Evaluate a face
 
 If the caller already knows the point, pass its side geometry and evaluate directly in the consuming kernel.
 
@@ -52,7 +59,7 @@ The left state belongs to the owner and the right state belongs to the neighbour
 
 `StencilData` borrows grouped face connectivity, cell centroids, face centroids and normals, and `CellFaces` rows for the owned cells. The caller provides validated mesh geometry. The side formula determines what the adapter loads. A constant profile needs the cell index. A polynomial needs the point offset. A line formula also needs the opposite sample and span. Physical-face sample indices follow owned and ghost cells in a `CellExtnd` field.
 
-## Prepare and use cell factors
+## 3. Prepare and use cell factors
 
 The limiter first finds the minimum and maximum of the cell value and its bound samples. It then checks the unlimited profile at each evaluation point and takes the smallest admissible factor. `Componentwise` keeps separate factors. `SharedMinimum` uses the strictest factor across variables. Writable output can be a mixed-precision component pack. Provide space for all owned cells even when selecting a smaller `CellRange`.
 
@@ -80,7 +87,7 @@ Prepare on current data in this order.
 
 The module allocates no per-launch work arrays. The limiter launch is asynchronous and performs no exchange. The caller retains every backing array through kernel completion. Keep factor destinations separate from inputs. A custom limiter receives a `LimiterContext<Real>` and returns a finite factor in [0,1]. A custom cell stencil may supply `size()`, `size(cell)`, `sample(cell,slot)`, `point(cell,slot)`, and `required_input_size()` for direct limiter preparation without a mesh. It can also supply `point_count(cell)` to check several points without repeating the bound samples.
 
-## Quadratic and QUICK
+## 4. Quadratic and QUICK
 
 For `Quadratic`, use the volume centroid as the origin, the cell average as the base value, and the true second derivatives in the Hessian. The volume moment tensor holds the averages of the products of the displacement components. The formula adds
 
@@ -95,9 +102,3 @@ QUICK interpolates along one projected coordinate. Call `cell_average_quick_sten
 Use a custom face stencil with `face(f)` returning `FaceStencil{left,right}` and `boundary_side(f)` returning one prepared side. Its `required_input_size()` must cover every sample it can use, including the furthest local index and any remote samples represented locally. For example, indices {0,1,5} require at least six values. Transport validation checks that extent before launching. The caller assembles and populates those samples. QUICK reproduces polynomials along its projected line, including quadratic cell averages when their moments are supplied.
 
 A custom formula declares its `Geometry` and implements `increment<Real>(side, values, component)`. Add a host `visit_inputs(visitor)` that calls `visitor(name, provider)` for auxiliary fields that should have their extents checked. A provider can report a memory space and a size. This keeps validation and ownership with the inputs of the specific formula.
-
-## Higher spatial orders
-
-A common 3D finite-volume approach fits a degree-`k` polynomial to neighbouring cell averages while retaining the central cell average. Fit in scaled local coordinates using cell moments. For degrees 2, 3, and 4, the central average fixes one coefficient and leaves 9, 19, and 34 unknowns respectively. The neighbour rows must supply enough independent constraints. Additional rows can improve a least-squares fit. Choose and validate the stencil before time stepping on a static mesh.
-
-A fitted degree-2 polynomial can support third-order spatial discretization in smooth regions. Degrees 3 and 4 are corresponding starting points for fourth and fifth order. The full operator also needs flux quadrature, boundary treatment, and verification at the desired order. For unsteady problems, choose the time integrator and time step so the temporal error does not dominate. Validate polynomial reproduction separately from convergence of the assembled residual or integrated solution. WENO or CWENO blends candidate polynomials to handle discontinuities. A fixed-depth halo is an implementation choice based on the sampled cells or on exchanged intermediate derivatives and polynomial coefficients.

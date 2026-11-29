@@ -2,7 +2,20 @@
 
 `krona::boundary::scalar` assigns conditions to exterior faces, fills face-value slots in extended fields, and supplies affine value/derivative relations to numerical operators. It performs no halo exchange or equation solve.
 
-## Objects and ownership
+## Contents
+
+- [1. Objects and ownership](#1-objects-and-ownership)
+- [2. Prepare, assign, finalize, apply](#2-prepare-assign-finalize-apply)
+- [3. Field and geometry contracts](#3-field-and-geometry-contracts)
+- [4. Conditions and affine relations](#4-conditions-and-affine-relations)
+- [5. Profiles: same condition, another parameter source](#5-profiles-same-condition-another-parameter-source)
+- [6. Gradient correction](#6-gradient-correction)
+- [7. Face context](#7-face-context)
+- [8. Relations, callbacks and custom conditions](#8-relations-callbacks-and-custom-conditions)
+- [9. Configuration](#9-configuration)
+- [10. Asynchrony and errors](#10-asynchrony-and-errors)
+
+## 1. Objects and ownership
 
 | Object | Responsibility |
 | --- | --- |
@@ -14,7 +27,7 @@
 
 Keep the layout and mesh allocations alive while managers use them. Keep fields, provider buffers, coefficient/gradient buffers and callback outputs alive until their kernels finish. Providers returned by `profile::patch_values()` borrow storage and retain no allocation ownership.
 
-## Prepare, assign, finalize, apply
+## 2. Prepare, assign, finalize, apply
 
 Assume active MPI/Kokkos and a prepared `host_mesh`. The host mesh and device view must describe the same local numbering and geometry. Faces must be grouped; select at least `FaceCells | Geometry`.
 
@@ -60,7 +73,7 @@ Assign every labelled patch, including patches empty on this rank. Unlabelled fa
 
 Conditions are copied into submitted kernels. Later assignments affect later submissions; they do not change already-queued condition objects. Updating borrowed buffers still requires correct execution ordering.
 
-## Field and geometry contracts
+## 3. Field and geometry contracts
 
 Exterior faces occupy `[n_inner_faces, n_faces)`; MPI interface faces are outside this range. Every exterior face must have an owned owner cell, an outward unit normal, positive area and positive projected owner-to-face distance. Layout construction validates these in `Real` and completes before returning.
 
@@ -76,7 +89,7 @@ For exterior face `f`, the output index is `n_cells + (f - n_inner_faces)`. Thes
 
 Storage precision may differ from `Real`. Computation uses `Real`; assignment converts to the storage type and checks for a finite result. Rounding and underflow are not diagnosed. Owner values must be finite where read. Fixed-value filling reads neither owners nor the correction.
 
-## Conditions and affine relations
+## 4. Conditions and affine relations
 
 Let `h = (x_f - x_P)·n > 0`, `t = x_f - x_P - h*n`, and `delta` be the explicit correction. The convention is:
 
@@ -113,7 +126,7 @@ status.check();
 
 Coefficients must satisfy their law's contract; isotropic conversion requires finite, positive conductivity. Validity checks for other law-specific inputs remain the law's responsibility.
 
-## Profiles: same condition, another parameter source
+## 5. Profiles: same condition, another parameter source
 
 Providers live in `boundary/profiles.hpp`, independently of scalar conditions. They describe a parameter, not an inlet or outlet. Use the same mechanism for a wall temperature, a prescribed derivative or a heat-flux distribution.
 
@@ -170,7 +183,7 @@ A custom provider must be device-copyable/callable, return a value convertible t
 
 The common provider layer also supports vector values for physical-condition integration.
 
-## Gradient correction
+## 6. Gradient correction
 
 Use `numerics/gradient/correction.hpp`.
 
@@ -185,7 +198,7 @@ status.check();
 
 Complete gradient producers before reading them. Boundary filling uses owned gradients only; any halo requirements of their computation belong to the application.
 
-## Face context
+## 7. Face context
 
 | Members | Meaning |
 | --- | --- |
@@ -195,7 +208,7 @@ Complete gradient producers before reading them. Boundary filling uses owned gra
 | `distance`; `tx, ty, tz` | Positive normal distance `h` and tangential displacement `t`. |
 | `area`, `time` | Face area and the supplied evaluation time; time defaults to zero. |
 
-## Relations, callbacks and custom conditions
+## 8. Relations, callbacks and custom conditions
 
 | Method | Callback and purpose |
 | --- | --- |
@@ -234,7 +247,7 @@ The manager checks the relation, not a custom sink's reads, arithmetic or writes
 
 For a new mathematical condition, implement device `operator()(const FaceContext<Real>&, Real increment)` returning `Relation<Real>`, and list that type in the manager template. An optional `validate<Exec>(PatchRange)` hook checks host metadata. For a law-aware custom closure, define `make_relation(condition, context, increment, law)` in the condition's namespace (found by argument-dependent lookup), and specialize `scalar::requires_flux_law<YourCondition>`. Its evaluation must also compile with `NoFluxLaw` for unassigned alternatives. Direct/custom launches must enforce their own input and numerical checks.
 
-## Configuration
+## 9. Configuration
 
 `read_config(path, "temperature", comm)` reads TOML on communicator rank zero, broadcasts the text and parses the selected scalar on every rank. `parse_config(text, "temperature")` parses locally. To load several scalars from one file, call `toml_config::read_broadcast(path, comm)` once and pass the text to `parse_config` for each field.
 
@@ -291,7 +304,7 @@ boundary.finalize();
 
 Pass the host mesh used to build the layout and identical configurations on all ranks. The manager's conditions own the sampled buffers. Complete prior boundary kernels before rebinding conditions. For custom C++ providers, use `set()` or `set_unlabelled()`.
 
-## Asynchrony and errors
+## 10. Asynchrony and errors
 
 | Operation | Completion |
 | --- | --- |

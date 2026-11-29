@@ -4,7 +4,18 @@
 
 Header: `krona/halo/exchange.hpp`. The exchanger does not discover neighbours, build a halo, apply boundary conditions or look up field names.
 
-## Register once, prepare once, exchange repeatedly
+## Contents
+
+- [1. Register once, prepare once, exchange repeatedly](#1-register-once-prepare-once-exchange-repeatedly)
+- [2. Constructor and input maps](#2-constructor-and-input-maps)
+- [3. Supported fields and registration](#3-supported-fields-and-registration)
+- [4. Matching neighbours](#4-matching-neighbours)
+- [5. Exchange steps](#5-exchange-steps)
+- [6. Asynchronous operations and completion](#6-asynchronous-operations-and-completion)
+- [7. CPU/GPU transfer modes](#7-cpugpu-transfer-modes)
+- [8. Lifetime](#8-lifetime)
+
+## 1. Register once, prepare once, exchange repeatedly
 
 This example loads a prepared mesh, registers a scalar and an AoS vector, closes registration with `prepare()` and exchanges both fields at each step.
 
@@ -74,7 +85,7 @@ No fence is needed between the producer kernel and `start()` / `exchange()` when
 
 Fields and mesh-map storage are declared before the exchanger so that they outlive it. See [FIELDS](FIELDS.md) for field allocation and [MESH-DEVICE](MESH-DEVICE.md) for selecting halo maps.
 
-## Constructor and input maps
+## 2. Constructor and input maps
 
 The constructor accepts `(mesh_view, host_plan, comm, tag, exec, transfer)`. The default transfer mode is `Transfer::HostStaged`.
 
@@ -95,7 +106,7 @@ Pass `view()` and `halo_plan()` from the same `MeshStorage` object. The mesh vie
 
 Ranks without exchange peers are supported. Every `Exchange` must register at least one component before `prepare()`, even when no data will be transferred. A zero-length component is valid only when the mesh has no local cells (`n_cells == 0`).
 
-## Supported fields and registration
+## 3. Supported fields and registration
 
 All components in one exchanger have the same mutable scalar type `T`. It defaults to `StorageReal`. `T` must have a `krona::mpi::datatype<T>()` mapping and support assignment in Kokkos kernels for the chosen execution space. Typical choices are `float`, `double` and signed/unsigned integer types, including fixed-width aliases. Other mapped types, such as `bool` or `std::complex`, also depend on MPI mapping availability and suitability for the selected Kokkos backend. There is no automatic serialization or mixed-type conversion.
 
@@ -112,7 +123,7 @@ For example, if you register density followed by a velocity vector, a message fo
 Every registered field/component must contain at least `n_cells` entries and use the mesh's local **cell indexing**:
 
 - `FieldLocation::Cell` is the normal choice.
-- `CellExtnd` also works: appended boundary slots beyond `n_cells` remain untouched.
+- `CellExtnd` also works: appended boundary slots beyond `n_cells` **remain untouched**.
 - An owned-only field is too short when ghosts exist. A custom array works if its length and indexing satisfy the same contract.
 - Location tags are not inspected. Registering a face or node field does not create a face/node exchange; this exchanger still applies cell maps.
 
@@ -131,7 +142,7 @@ The variable names are those from the main example. Do not register the same non
 
 `component_count()` counts scalar components. A scalar and a vector contribute four, a full tensor contributes nine. Finish all registration calls before `prepare()`, which closes registration. Create a new exchanger to change the component list, pointers, maps, tag or transfer mode.
 
-## Matching neighbours
+## 4. Matching neighbours
 
 There is no registration handshake between ranks. For each communicating pair, the application must provide:
 
@@ -143,7 +154,7 @@ There is no registration handshake between ranks. For each communicating pair, t
 
 Only peers with matching messages need to participate in a round. The exchanger uses point-to-point MPI and does not impose a barrier across the whole communicator. One-way payloads, zero-sized peer segments and ranks without peers are supported.
 
-## Exchange steps
+## 5. Exchange steps
 
 1. `start()` posts nonempty receives, gathers the current owned values into a private send buffer, completes outgoing staging if needed, then posts sends.
 2. `finish_async()` waits for **both sends and receives** through `MPI_Waitall`, then queues incoming staging and scatter to the registered ghost slots.
@@ -153,7 +164,7 @@ Only registered components and mapped receive slots are overwritten. Owned cells
 
 Outgoing values are a snapshot packed during `start()`. Once it returns, owned values may be updated while MPI uses the private send buffer. Do not access incoming ghost values concurrently with their pending scatter, except through correctly ordered work on the exchanger's instance.
 
-## Asynchronous operations and completion
+## 6. Asynchronous operations and completion
 
 **`start()` is not a fully nonblocking launch, and `finish_async()` still blocks for MPI.** The asynchronous part after `finish_async()` is the queued receive upload/unpack.
 
@@ -184,7 +195,7 @@ A consumer queued **after** `finish_async()` on the same instance observes updat
 
 After `start()`, another `start()` is invalid until MPI completion has been processed. `finish_async()` is valid only for an active MPI exchange; calling it twice is an error. After `finish_async()`, `pending()` can remain true even if device work has already finished: `wait()` clears the unpacking state. A new `start()` from that state automatically waits before reusing buffers. Actual overlap and MPI progress depend on the MPI implementation and backend; these methods do not promise background progress.
 
-## CPU/GPU transfer modes
+## 7. CPU/GPU transfer modes
 
 | `Transfer` | MPI buffers and requirements |
 | --- | --- |
@@ -195,7 +206,7 @@ With exactly `Kokkos::HostSpace`, both modes use the host pack/unpack buffers di
 
 For each peer, `cell_count * component_count()` must fit an MPI-3 `int` count, for both send and receive payloads. Oversized groups are rejected; split the group when component width causes the limit. If a single component already exceeds the peer limit, the current exchanger has no batching facility.
 
-## Lifetime
+## 8. Lifetime
 
 Keep registered field allocations, mesh-map arrays and the borrowed communicator valid for the exchanger's lifetime. Do not resize, replace or renumber them after registration/preparation. Adding unrelated fields to a `FieldsManager` preserves existing allocations and views, but does not add them to an already prepared exchanger.
 

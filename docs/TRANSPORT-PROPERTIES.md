@@ -9,7 +9,17 @@ namespace props = krona::transport::properties;
 namespace tr = krona::transport;
 ```
 
-## Evaluate transport properties
+## Contents
+
+- [1. Evaluate transport properties](#1-evaluate-transport-properties)
+- [2. Supplied property models](#2-supplied-property-models)
+- [3. Add a custom property model](#3-add-a-custom-property-model)
+- [4. Isotropic diffusion law](#4-isotropic-diffusion-law)
+- [5. Coefficient providers](#5-coefficient-providers)
+- [6. Evaluate conductivity directly at a face](#6-evaluate-conductivity-directly-at-a-face)
+- [7. Ownership and execution](#7-ownership-and-execution)
+
+## 1. Evaluate transport properties
 
 CMake target: `krona::transport_properties`. It depends on KRONA execution/types, Kokkos and MPI error handling; it does not depend on an EOS, mesh or transport operator.
 
@@ -59,7 +69,7 @@ for (std::size_t i = 0; i < count; ++i)
     krona::mpi::require(observed(i).valid(), "Invalid transport properties");
 ```
 
-## Supplied property models
+## 2. Supplied property models
 
 | Policy | Inputs / formula | Parameter validation |
 |---|---|---|
@@ -71,10 +81,7 @@ for (std::size_t i = 0; i < count; ++i)
 
 Sutherland's law is
 
-$$
-\mu(T)=\mu_{\rm ref}\left(\frac{T}{T_{\rm ref}}\right)^{3/2}
-\frac{T_{\rm ref}+S}{T+S}.
-$$
+$$\mu(T)=\mu_{\rm ref}\left(\frac{T}{T_{\rm ref}}\right)^{3/2} \frac{T_{\rm ref}+S}{T+S}.$$
 
 The implementation uses an equivalent form that avoids explicitly forming `T^(3/2)`. Temperatures are absolute. Nonfinite/nonpositive evaluation temperatures return NaN; there is no temperature clipping or automatic check of the empirical fit's applicable range.
 
@@ -95,7 +102,7 @@ const auto gas_coefficients = gas_model.evaluate<double>(thermo_state);
 
 `ConstantHeatCapacity{gas.cp()}` copies the current value; changing `gas` later does not update the policy. For temperature-dependent heat capacity, supply a state-dependent policy.
 
-## Add a custom property model
+## 3. Add a custom property model
 
 No inheritance or registration is required. Supply a value/device-copyable object with these `const` methods:
 
@@ -127,15 +134,13 @@ const auto custom_model = props::TransportProperties{
 custom_model.validate(); // LinearHeatCapacity has no configurable parameters.
 ```
 
-## Isotropic diffusion law
+## 4. Isotropic diffusion law
 
 CMake target: `krona::transport_diffusion`. This local law is independent of a mesh, boundary manager and algebra backend.
 
 `IsotropicDiffusion<Coefficient>` uses a callable `coefficient(context)` to implement
 
-$$
-q_n=-\Gamma\frac{\partial\phi}{\partial n}.
-$$
+$$q_n=-\Gamma\frac{\partial\phi}{\partial n}.$$
 
 The normal and flux follow the context's orientation. On an exterior boundary use the outward normal: positive `q_n` means transport out of the domain. For temperature with `Gamma = lambda`, heat entering the domain has negative outward flux. These are flux densities, with **no face-area multiplier**.
 
@@ -152,7 +157,7 @@ const double gradient = law.normal_gradient(context, -6.0); // -(-6) / 2 = 3.
 
 Diffusion arithmetic uses the common type of the coefficient result and the supplied flux/gradient argument.
 
-## Coefficient providers
+## 5. Coefficient providers
 
 | Provider | Context / storage contract |
 |---|---|
@@ -175,7 +180,7 @@ The reversed distance weights in the harmonic denominator are intentional: it ad
 
 For the interior branch, `InterpolatedCellCoefficient` requires **both cell coefficients strictly positive and finite**, even with arithmetic interpolation. Invalid values are propagated rather than repaired. Exterior owner values are returned directly. These provider contracts are stricter than `Coefficients::valid()`, which permits zero molecular coefficients.
 
-## Evaluate conductivity directly at a face
+## 6. Evaluate conductivity directly at a face
 
 A provider can evaluate a property model instead of reading a precomputed conductivity array. This example reads an already prepared **face-temperature** view; temperature interpolation/boundary filling remains the application's responsibility.
 
@@ -209,7 +214,7 @@ const auto heat_law = tr::IsotropicDiffusion{provider};
 
 This evaluates the model at the face temperature. Interpolating precomputed cell conductivities with `InterpolatedCellCoefficient` is a different operation and can produce a different result for nonlinear models. Select the intended operation explicitly. The diffusion law is scalar; it does not implement the full viscous stress tensor or construct a Laplacian discretization.
 
-## Ownership and execution
+## 7. Ownership and execution
 
 Built-in property models own scalar parameters; `TransportProperties` owns its policies by value and `Coefficients` owns its two results. No EOS, field arrays or cached evaluations are created. View-based coefficient providers store view descriptors by value: managed views retain their allocation, while unmanaged views borrow storage. Custom policies define the ownership of any additional buffers.
 

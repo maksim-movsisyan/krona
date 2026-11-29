@@ -1,23 +1,16 @@
-# KRONA Build Foundation
+# Build KRONA
 
-The root `CMakeLists.txt` replaces the reference build from scratch. It contains
-no partitioner/solver implementation libraries or application executables.
-The `INTERFACE` targets only carry configuration and dependency requirements;
-they do not compile libraries. No `cmake/` directory or external header template
-is required.
+Install the dependencies using [SETUP.md](SETUP.md), then run the commands below from the root of the KRONA repository. The examples use Ninja.
 
-Requirements: CMake 3.28 or newer, a C++20-capable dependency-compatible compiler,
-and the installed MPI/HDF5/Kokkos stack. The default configuration also requires
-parallel CGNS, distributed KaMinPar/TBB, and Trilinos. Check `cmake --version`:
-the stock CMake package on Ubuntu 22.04 is older than this minimum.
+## Requirements
 
-## Configure against the installed dependencies
+KRONA requires CMake 3.28 or newer, a C++20 compiler compatible with the installed dependencies, MPI 3.1 or newer, parallel HDF5 1.10 or newer, and Kokkos. CMake uses an installed toml++ package or the bundled headers in `external/tomlplusplus/include`.
 
-Run from the KRONA repository root. The following command uses the unified
-Trilinos installation from the installation guide, including its bundled Kokkos.
-Even when KRONA selects Serial, that GPU-enabled dependency installation needs
-a compatible CUDA compiler arrangement. Compiler selection must be supplied
-before CMake's first `project()` call, not changed inside `CMakeLists.txt`.
+The default build uses Trilinos 17.2.1 or newer with Tpetra, Belos, Ifpack2, MueLu, and its bundled Kokkos. It also requires parallel CGNS with 64-bit indices, distributed KaMinPar (`dKaMinPar`), and TBB. With `KRONA_ENABLE_TRILINOS=OFF`, CMake finds standalone Kokkos 5.2 or newer.
+
+## 1. Configure
+
+This example uses the unified Open MPI and CUDA-enabled Trilinos installation from [SETUP.md](SETUP.md). It builds KRONA for Serial with double precision and enables the tests. Adjust the paths if your dependencies live elsewhere.
 
 ```bash
 OMPI_CXX="$PWD/deps/src/trilinos-17.2.1/packages/kokkos/bin/nvcc_wrapper" \
@@ -29,71 +22,75 @@ cmake -S . -B build/serial-fp64 -G Ninja \
     -DKRONA_EXECUTION_SPACE=SERIAL \
     -DKRONA_PRECISION_PROFILE=FP64 \
     -DKRONA_LOCAL_INDEX_BITS=32 \
-    -DKRONA_GLOBAL_INDEX_BITS=64
+    -DKRONA_GLOBAL_INDEX_BITS=64 \
+    -DBUILD_TESTING=ON
 ```
 
-The baseline selects static parallel HDF5 to match the CGNS installation in the
-setup document. It does not replace or rebuild any installed dependency.
-If discovery selects the wrong HDF5, supply `HDF5_ROOT` and/or
-`HDF5_C_COMPILER_EXECUTABLE` for the intended parallel installation in a fresh
-build directory.
+`OMPI_CXX` tells Open MPI's `mpicxx` which C++ compiler to invoke. With the CUDA-enabled dependency build from `SETUP.md`, keep `nvcc_wrapper` for both configuration and compilation, including when KRONA selects Serial or OpenMP. If you followed the [CPU-only recipe](SETUP.md#cpu-only), use the `deps/install/trilinos-17.2.1-cpu` prefix and omit `OMPI_CXX` in both steps.
 
-When implementation targets are added, build using the same compiler override:
+To select another backend, rerun the configure command with the corresponding build directory and execution space.
+
+| Build directory | `KRONA_EXECUTION_SPACE` | Dependency setup |
+| --- | --- | --- |
+| `build/openmp-fp64` | `OPENMP` | Kokkos and Tpetra with OpenMP enabled. The unified installation above supports it. |
+| `build/cuda-fp64` | `CUDA` | CUDA-enabled Kokkos and Tpetra. The same unified installation supports it. |
+| `build/hip-fp64` | `HIP` | Use the `deps/install/trilinos-17.2.1-hip` prefix and set `OMPI_CXX` to the matching ROCm compiler. See the [HIP recipe](SETUP.md#hip). |
+
+KRONA selects one execution space at compile time. Install dependencies with the desired backend and GPU architecture before configuring KRONA. Use a fresh build directory when changing the compiler or dependency installation.
+
+## 2. Build
+
+Build all enabled targets with the following command.
 
 ```bash
 OMPI_CXX="$PWD/deps/src/trilinos-17.2.1/packages/kokkos/bin/nvcc_wrapper" \
     cmake --build build/serial-fp64 --parallel 2
 ```
 
-Today, configuration performs dependency compile/link probes, generates the
-typed configuration header, and creates metadata targets. The subsequent build
-has no application source to compile. `BUILD_TESTING` is available, but no KRONA
-tests have been registered. Install/export rules are deferred until there is
-an actual public library API to install.
+Use the same compiler setup as in the configure step. Add `--target krona_flow_steady` to build only the flow solver application and the targets it depends on. Adjust `--parallel 2` for the available memory and CPU cores.
 
-## Configuration parameters
+| Application target | Required options | Executable relative to the build directory |
+| --- | --- | --- |
+| `krona_mesh_generator` | `KRONA_ENABLE_CGNS` | `apps/mesh_generator/krona_mesh_generator` |
+| `krona_mesh_partitioner` | `KRONA_ENABLE_CGNS`, `KRONA_ENABLE_PARTITIONING` | `apps/mesh_partitioner/krona_mesh_partitioner` |
+| `krona_scalar_transport` | `KRONA_ENABLE_TRILINOS` | `apps/scalar_transport/krona_scalar_transport` |
+| `krona_flow_steady` | `KRONA_ENABLE_TRILINOS` | `apps/flow_steady/krona_flow_steady` |
 
-| Parameter | Values | Default |
-|---|---|---|
+All four applications also require `KRONA_BUILD_APPLICATIONS=ON`.
+
+## 3. Run the tests
+
+Configure with `BUILD_TESTING=ON` and build the test targets using the full build command above. CTest launches the MPI tests with their required rank
+counts. The first command runs the full suite, and the second runs the linear algebra tests.
+
+```bash
+ctest --test-dir build/serial-fp64 --output-on-failure
+ctest --test-dir build/serial-fp64 --output-on-failure -R '^linalg\.'
+```
+
+## Build options
+
+The defaults below apply to a fresh, top-level build. For a single-config generator such as Ninja, KRONA uses `RelWithDebInfo` when `CMAKE_BUILD_TYPE` is omitted.
+
+| Option | Values | Default |
+| --- | --- | --- |
 | `KRONA_EXECUTION_SPACE` | `SERIAL`, `OPENMP`, `CUDA`, `HIP` | `SERIAL` |
+| `KRONA_PRECISION_PROFILE` | `FP32`, `FP64`, `MIXED` | `FP64` |
 | `KRONA_LOCAL_INDEX_BITS` | `32`, `64` | `32` |
 | `KRONA_GLOBAL_INDEX_BITS` | `32`, `64` | `64` |
-| `KRONA_PRECISION_PROFILE` | `FP32`, `FP64`, `MIXED` | `FP64` |
+| `KRONA_BUILD_APPLICATIONS` | `ON`, `OFF` | `ON` |
+| `BUILD_TESTING` | `ON`, `OFF` | `OFF` |
 | `KRONA_ENABLE_CGNS` | `ON`, `OFF` | `ON` |
 | `KRONA_ENABLE_PARTITIONING` | `ON`, `OFF` | `ON` |
 | `KRONA_ENABLE_TRILINOS` | `ON`, `OFF` | `ON` |
 | `KRONA_WARNINGS_AS_ERRORS` | `ON`, `OFF` | `OFF` |
-| `BUILD_TESTING` | `ON`, `OFF` | CTest default: `ON` |
 
-Disabling an optional dependency boundary skips its discovery and validation.
-For example, `KRONA_ENABLE_TRILINOS=OFF` still requires Kokkos, MPI, and parallel
-HDF5, but does not require the linear algebra stack. These switches are not
-claims that unimplemented physics or partitioning modules are available.
+### Precision and index widths
 
-The selected execution space is checked against the **installed** Kokkos and
-Tpetra capabilities. Setting a KRONA parameter does not enable a backend inside
-an already-built dependency. Architecture settings such as `AMPERE86` belong to
-that dependency build, not to a second set of conflicting KRONA flags.
+`FP32` uses `float` for all roles. `FP64` uses `double`. With `MIXED`, each option below accepts `FP32` or `FP64`.
 
-For OpenMP or CUDA, keep the same dependency prefix and select a fresh KRONA
-build directory with `KRONA_EXECUTION_SPACE=OPENMP` or `CUDA`. This foundation
-selects one KRONA execution type at compile time; runtime dispatch can be added
-at the application boundary later.
-
-For HIP, use the HIP-enabled Trilinos installation, set
-`KRONA_EXECUTION_SPACE=HIP`, and select the compatible compiler before configuring
-the fresh build directory. With OpenMPI and a typical ROCm location, the
-command-local override is `OMPI_CXX=/opt/rocm/bin/hipcc`. Use the actual path.
-Do not reuse a CUDA compiler cache for HIP.
-
-## Numerical precision roles
-
-`FP32` sets every role to `float`; `FP64` sets every role to `double`.
-The initial reference profile is FP64. The MIXED profile exposes six independent
-cache parameters:
-
-| MIXED parameter | Generated alias | Default |
-|---|---|---|
+| Option | C++ type alias | Default in `MIXED` |
+| --- | --- | --- |
 | `KRONA_MIXED_STORAGE_PRECISION` | `krona::StorageReal` | `FP32` |
 | `KRONA_MIXED_COMPUTE_PRECISION` | `krona::ComputeReal` | `FP64` |
 | `KRONA_MIXED_ACCUMULATION_PRECISION` | `krona::AccumulationReal` | `FP64` |
@@ -101,107 +98,20 @@ cache parameters:
 | `KRONA_MIXED_SOLVER_PRECISION` | `krona::SolverReal` | `FP64` |
 | `KRONA_MIXED_PRECONDITIONER_PRECISION` | `krona::PreconditionerReal` | `FP32` |
 
-Each MIXED parameter accepts `FP32` or `FP64`. Its cached value is inactive
-while a uniform profile is selected. Returning to MIXED reuses the saved role
-choices. The configuration summary prints the effective types.
+Trilinos must provide Tpetra instantiations for the selected execution space and for both the solver and preconditioner scalar types. KRONA's Tpetra
+adapter uses `int` local ordinals and `long long` global ordinals. The two KRONA index-width options control the mesh types `LocalIndex` and
+`GlobalIndex` independently of those Tpetra types and of the mesh file format. A 64-bit `LocalIndex` still leaves Tpetra's local `int` limit in place.
 
-For a GPU mixed-precision build, change these arguments in the full configure
-command above:
+CMake prints the effective types and writes them to `<build-dir>/generated/include/krona/config.hpp`. Use separate build directories for different backends, precision profiles, or index widths. Link KRONA modules built with the same configuration.
 
-```text
--B build/cuda-mixed
--DKRONA_EXECUTION_SPACE=CUDA
--DKRONA_PRECISION_PROFILE=MIXED
--DKRONA_MIXED_COMPUTE_PRECISION=FP32
-```
+## If configuration fails
 
-The default MIXED profile is deliberately conservative about arithmetic and
-reductions. This is a build-time type contract, not an implemented or numerically
-validated mixed-precision algorithm. A different-precision preconditioner needs
-an explicit operator adapter; Belos/Ifpack2 do not automatically convert it.
+| Error | What to check |
+| --- | --- |
+| CMake finds serial HDF5, the wrong MPI build, or a shared library for static CGNS | Set `HDF5_ROOT` or `HDF5_C_COMPILER_EXECUTABLE` to the intended parallel installation and configure in a fresh build directory. For the CGNS recipe in `SETUP.md`, use an installation that provides the static HDF5 archive. |
+| CGNS is found but fails the link or index-width probe | Use a parallel CGNS build with 64-bit `cgsize_t` linked against the same MPI and HDF5 installation. Point `CMAKE_PREFIX_PATH` to that installation. |
+| Kokkos or Tpetra rejects the execution space | Check which backends are enabled in the packages selected by `CMAKE_PREFIX_PATH`. For Trilinos, check the Tpetra instantiations for the selected backend and scalar types as well. |
+| CMake cannot find toml++ | Keep the bundled header or set `KRONA_TOMLPLUSPLUS_INCLUDE_DIR` to the directory containing `toml++/`. |
+| MPI tests use the wrong launcher | Set `MPIEXEC_EXECUTABLE` to the launcher from the MPI installation used to build KRONA. |
 
-Future kernels must use the role aliases explicitly. Reduction variables and
-expression operands must be cast to their intended arithmetic type; storing a
-result in `double` does not retroactively evaluate a `float` expression in double
-precision. Future wire formats and checkpoint schemas must record their actual
-types rather than assume that `sizeof(Real)` defines a file format.
-
-There is intentionally no universal `Real` alias, FP16/BF16 switch, or implicit
-fast-math setting. A profile named MIXED can be tuned to use one scalar type for
-every role; `krona::build::uses_multiple_real_types` reports the actual result.
-
-## Index contracts and ABI boundaries
-
-The generated aliases `krona::LocalIndex` and `krona::GlobalIndex` are independent
-signed `std::int32_t`/`std::int64_t` choices. CSR offsets use the local-width
-contract; validate total connectivity lengths as well as entity counts.
-
-Changing either width changes KRONA's type/ABI contract. Rebuild all dependent
-KRONA modules together. Separate build directories are recommended for backend,
-index, or precision profiles. Do not link implementation libraries from different
-profile builds just because their names match.
-
-These settings do **not** change `cgsize_t`, KaMinPar identifiers, Tpetra ordinals,
-MPI counts, or the mesh file schema. Their adapters must check conversions and
-handle their own bounds independently.
-
-The first Tpetra adapter will use `int` local ordinals and `long long` global
-ordinals, matching the setup document's ETI. A 64-bit KRONA LocalIndex remains
-legal, but a matrix whose local indexing exceeds Tpetra's `int` range cannot be
-represented by that adapter. A 32-bit KRONA GlobalIndex can be widened at this
-boundary. `std::int64_t` and `long long` are not assumed to be the same C++ type.
-
-## Target boundaries
-
-| Target | Intended dependency boundary |
-|---|---|
-| `krona::build_config` | C++20 and generated fundamental type aliases |
-| `krona::warnings` | KRONA-only compiler diagnostics |
-| `krona::execution` | Build configuration and Kokkos |
-| `krona::mpi` | MPI C API accessed from C++ |
-| `krona::hdf5` | Parallel HDF5 and MPI |
-| `krona::cgns` | Parallel CGNS; available when enabled |
-| `krona::partitioning` | Distributed KaMinPar, TBB, and MPI; available when enabled |
-| `krona::linear_algebra` | Selected Trilinos packages; available when enabled |
-
-Link dependencies where they are actually needed. A geometry or topology module
-does not automatically acquire the full Trilinos or partitioning stack.
-
-When adding a real module whose public headers use KRONA types, link
-`krona::build_config` publicly. Link `krona::warnings` privately so diagnostics
-are not imposed on consumers. Kokkos in public headers similarly requires public
-propagation of `krona::execution`. No global include directories, link directories,
-compiler definitions, or blanket optimization flags are used.
-
-The generated header lives at `build/<configuration>/generated/include/krona/config.hpp`.
-Do not copy it into the source tree or edit it manually. It records effective
-types and profile metadata, not mutable mesh state.
-
-## Dependency validation and its limits
-
-Configuration compiles and links probes for the selected Kokkos execution type,
-parallel HDF5 API, parallel CGNS API when enabled, and required Tpetra scalar/Node
-combinations when enabled. Probe results are refreshed on reconfiguration.
-No probe executable is run: configuration does not launch MPI ranks or require
-executing a GPU kernel on the configure host.
-
-CGNS export metadata is preserved. Missing native HDF5 static-target names are
-bridged to the selected static HDF5 target. For installations without a usable
-CGNS config file, the upstream targets/version files are loaded explicitly;
-dependency lists are never erased to make a link succeed.
-
-These probes do not establish MPI runtime ABI compatibility, exercise KaMinPar's
-API, or validate numerical accuracy/performance. Real multi-rank and GPU tests
-must accompany the corresponding implementation modules.
-
-Mesh movement, adaptation, migration, and cache invalidation are future runtime
-contracts. They will be defined with the mesh architecture, not represented by
-build switches that pretend those features already exist.
-
-## Upstream references
-
-- https://kokkos.org/kokkos-core-wiki/get-started/integrating-kokkos-into-your-cmake-project.html
-- https://github.com/trilinos/Trilinos/tree/master/demos/simpleBuildAgainstTrilinos
-- https://cmake.org/cmake/help/latest/module/CheckCXXSourceCompiles.html
-- https://github.com/CGNS/CGNS
-- https://github.com/KaHIP/KaMinPar
+Configuration checks that the required dependency APIs compile and link. Run CTest with the selected backend to exercise the runtime setup.

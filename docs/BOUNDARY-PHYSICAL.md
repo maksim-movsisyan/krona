@@ -2,13 +2,27 @@
 
 `krona::boundary::physical` evaluates coupled pressure, velocity and optional temperature conditions on exterior faces. It fills physical face slots or supplies two states to a caller's kernel. It performs no halo exchange, numerical flux evaluation or equation solve.
 
-## Objects and ownership
+## Contents
+
+- [1. Objects and ownership](#1-objects-and-ownership)
+- [2. Models and mesh contracts](#2-models-and-mesh-contracts)
+- [3. Prepare and fill fields](#3-prepare-and-fill-fields)
+- [4. Built-in conditions](#4-built-in-conditions)
+- [5. Profiles and parameter providers](#5-profiles-and-parameter-providers)
+- [6. Corrections and affine helpers](#6-corrections-and-affine-helpers)
+- [7. Read interior states and consume both traces](#7-read-interior-states-and-consume-both-traces)
+- [8. Your own kernel](#8-your-own-kernel)
+- [9. A custom coupled condition](#9-a-custom-coupled-condition)
+- [10. Configuration](#10-configuration)
+- [11. Asynchrony, lifetime and errors](#11-asynchrony-lifetime-and-errors)
+
+## 1. Objects and ownership
 
 | Object | Responsibility |
 | --- | --- |
 | `BoundaryLayout<Exec, Real>` | Owns one host patch catalog and borrows mesh geometry. Share it between scalar/physical managers using the same mesh, execution instance and computation precision. |
 | `Manager<Model, Exec, Real, ExtraConditions...>` | Borrows the layout; owns its model and condition objects. Fields remain arguments to operations. |
-| Numeric conditions (`conditions.hpp`) | Store prescribed values and policy flags. Existing aggregate syntax remains valid. |
+| Numeric conditions (`conditions.hpp`) | Store prescribed values and policy flags. |
 | `Profiled<Condition, Provider>` (`profiles.hpp`) | Stores a provider that constructs one numeric condition at the current face/time. Factories combine individual scalar/vector providers. |
 | `PrimitiveViews` (`fields.hpp`) | Binds existing pressure, three velocity components and optional temperature. No field-value copy or allocation. |
 | `evaluate()` | Device-local evaluation of one condition and interior state. Returns `Evaluation{face, exterior}`. |
@@ -25,7 +39,7 @@
 
 For a stationary isothermal wall, the face has zero velocity and the wall temperature. The exterior keeps interior pressure, temperature and tangential velocity, and reverses normal velocity. `apply_async()` stores **only `face`**, never exterior or conservative states.
 
-## Models and mesh contracts
+## 2. Models and mesh contracts
 
 | Model | Capabilities |
 | --- | --- |
@@ -42,7 +56,7 @@ All bound components must be accessible, rank-one floating-point Kokkos views wi
 
 `OwnerReader` reads the complete owner state, including for prescribed inlets. Supply finite pressure/velocity, positive finite thermal temperature and positive compressible absolute pressure. Values read or sampled into `Real` must be representable in that type and valid for the EOS/material. Standard filling checks output representability before writing any component of a face; rounding/underflow are not diagnosed. Owned cells, MPI ghosts, other storage and trailing entries are preserved.
 
-## Prepare and fill fields
+## 3. Prepare and fill fields
 
 Assume active MPI/Kokkos and a prepared `host_mesh`:
 
@@ -102,7 +116,7 @@ Assign every labelled patch, even if locally empty. Unlabelled faces need an exp
 
 `set()`, `set_unlabelled()` and `configure()` invalidate finalization. Call `finalize()` after assignments, including time-step updates made through `set()`. It checks completeness/provider metadata and caches flux-law requirements; it does not scan device values, submit work, fence or communicate. Updating bound buffer contents or the evaluation time does not require refinalization.
 
-## Built-in conditions
+## 4. Built-in conditions
 
 Let `n` be the outward unit normal, `h = (x_f - x_P)·n > 0`, and `delta` a supplied reconstruction increment. Table entries describe numeric conditions; the profile factories below produce the same closures.
 
@@ -137,7 +151,7 @@ A compressible pressure outlet extrapolates an already supersonic outward interi
 | `TotalConditions` | Compressible only: use the configured reservoir inlet closure. |
 | `DirectionTemperature` | Incompressible only: impose the inward direction while preserving interior normal speed; use outlet pressure and prescribed thermal temperature. |
 
-## Profiles and parameter providers
+## 5. Profiles and parameter providers
 
 Common providers live in `boundary/profiles.hpp`. A parameter can be a number, a `math::Vector3`, `profile::Constant<T>`, a device callable `provider(context)`, or `profile::patch_values(range, view)`. A raw Kokkos view needs an explicit indexing adapter; it is not a face-context provider by itself.
 
@@ -211,7 +225,7 @@ const auto outlet = ph::pressure_outlet<Real>(Real{90000}, ph::total_backflow<Re
 
 The existing Euler adapters recognize profiled conditions. `PreparedExterior` uses prepared inlet/pressure slots; `EvaluatedExterior` evaluates them again. Factory wall profiles supply their mechanical velocity without sampling temperature/heat-flux parameters for an inviscid mirror.
 
-## Corrections and affine helpers
+## 6. Corrections and affine helpers
 
 `Corrections{pressure, velocity, temperature}` supplies reconstruction increments. Pressure/temperature defaults use `numerics::gradient::NoCorrection`; velocity defaults to a zero vector. These are trace increments, not already-integrated fluxes.
 
@@ -230,7 +244,7 @@ Projection is `(x_f - x_P - h*n)·grad(T_P)`. Views must be accessible and long 
 
 `no_slip_relation()` and `slip_relation()` return `VelocityRelation<Real>`: matrix/vector affine expressions for face velocity and outward normal derivative. Slip uses `I - n*n^T`, so its component coupling generally needs a full matrix. `wall_temperature_relation(numeric_wall, context, increment, law)` returns the scalar affine temperature relation. Helpers contain no area factor, allocation, launch or synchronization; direct callers supply valid geometry/parameters.
 
-## Read interior states and consume both traces
+## 7. Read interior states and consume both traces
 
 `evaluate_async(sink, reader, status, law, correction, time)` calls device `reader(context, typed_condition)`, evaluates the closure and then calls `sink(context, evaluation)` for successful faces. Use a custom reader for reconstructed interior traces. Optional `reader.validate<Exec>(owned_count)` checks host metadata before submission.
 
@@ -258,7 +272,7 @@ status.check();
 
 The manager checks returned states, not a custom sink's arithmetic/output buffers. Validate those yourself. Several faces can share an owner; accumulation into owner-cell arrays needs atomics or another safe strategy.
 
-## Your own kernel
+## 8. Your own kernel
 
 `for_each_face_async()` passes `(context, typed_condition)` to a device functor. `for_each_patch()` passes `(PatchRange, typed_condition)` to a host visitor for manual launches. Both require finalization and skip empty local patches; neither imposes a flux law, reader or diagnostic policy.
 
@@ -294,7 +308,7 @@ status.check();
 
 Raw callbacks must validate their buffer extents, time/helper inputs and any condition-specific requirements. Callbacks compile for every variant alternative, not only assigned types. For a custom model with `at(context, typed_condition)`, the manager selects that local model before evaluation; it must preserve the global compressible/thermal capabilities. Direct custom kernels perform this selection themselves when needed.
 
-## A custom coupled condition
+## 9. A custom coupled condition
 
 Use providers for prescribed data. Implement a custom condition when the closure depends on the interior state or changes its mathematics. It returns `Evaluation<State>` from `(context, inside, model, law, correction[, errors])`.
 
@@ -352,7 +366,7 @@ status.check();
 
 Custom conditions may keep the old five-argument callable interface; a sixth error-handler argument enables deferred failure reporting. Use `errors.fail(ph::Error::..., "message")` and return an evaluation of the correct shape; failed results are not delivered to the sink. Pass the handler to nested `physical::evaluate()` calls. Conditions needing an explicit flux law specialize `ph::requires_flux_law<YourCondition>` and must still compile for unassigned alternatives with `NoFluxLaw`.
 
-## Configuration
+## 10. Configuration
 
 `read_config(path, comm)` reads TOML on rank zero, broadcasts the text and parses it on every rank. `parse_config(text)` parses locally. Every labelled patch must appear exactly once with matching ID and exact name. Unlabelled faces use `[unlabelled]`. With no labels, write `boundary_condition = []` explicitly.
 
@@ -451,7 +465,7 @@ type = "REJECT"
 
 `REJECT` is also the default when the `backflow` table is omitted.
 
-## Asynchrony, lifetime and errors
+## 11. Asynchrony, lifetime and errors
 
 | Operation | Completion |
 | --- | --- |

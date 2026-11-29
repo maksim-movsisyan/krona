@@ -2,7 +2,21 @@
 
 `krona::linalg` provides distributed square systems `A*x = b` with reusable CSR/BSR sparsity, native Tpetra storage, Belos solvers, and Ifpack2/MueLu preconditioners. It does not discretize equations or apply physical boundary conditions.
 
-## Responsibilities and dependencies
+## Contents
+
+- [1. Responsibilities and dependencies](#1-responsibilities-and-dependencies)
+- [2. Ownership, allocation, and copying](#2-ownership-allocation-and-copying)
+- [3. Distribution and sparsity contracts](#3-distribution-and-sparsity-contracts)
+- [4. Complete pipeline](#4-complete-pipeline)
+- [5. Obtain data for assembly](#5-obtain-data-for-assembly)
+- [6. Access batches and synchronization](#6-access-batches-and-synchronization)
+- [7. Fixed-size block systems](#7-fixed-size-block-systems)
+- [8. Mesh numbering and face assembly](#8-mesh-numbering-and-face-assembly)
+- [9. Copy fields to and from vectors](#9-copy-fields-to-and-from-vectors)
+- [10. Solver and preconditioner controls](#10-solver-and-preconditioner-controls)
+- [11. Completion and lifetime rules](#11-completion-and-lifetime-rules)
+
+## 1. Responsibilities and dependencies
 
 | Part | Responsibility |
 | --- | --- |
@@ -23,9 +37,9 @@ Native coefficient/vector memory follows the selected Tpetra node configuration.
 
 The mesh adapters additionally use `mesh::host::MeshPart`; field transfers use field views. Distribution, sparsity, matrices, and solvers can be used without a KRONA mesh or fields. Tpetra imports remote vector entries for its matrix operations: algebraic vectors do not need a KRONA halo exchanger or user-maintained ghost tail.
 
-## Ownership, allocation, and copying
+## 2. Ownership, allocation, and copying
 
-Owning `Teuchos::RCP` handles and managed Kokkos views retain shared allocations. Copying such a handle is not a deep copy of its data. A reference, `std::span`, unmanaged view, or `mpi::CommView` does not independently own its backing resource. Native APIs can also return non-owning `RCP`s: BSR `getGraph()` refers to the matrix's internal graph descriptor and must not outlive that native matrix.
+Owning `Teuchos::RCP` handles and managed Kokkos views retain shared allocations. **Copying such a handle is not a deep copy of its data.** Native APIs can also return non-owning `RCP`s: BSR `getGraph()` refers to the matrix's internal graph descriptor and must not outlive that native matrix.
 
 | Object or operation | Storage behaviour |
 | --- | --- |
@@ -50,7 +64,7 @@ Keep native-backed algebraic objects within the active MPI/Kokkos/Tpetra lifetim
 
 Tpetra manages host/device coherence for native values; these buffers may be separate or share memory depending on the backend. A native `getLocalViewHost(ReadOnly)` aliases native host storage and may trigger a device-to-host copy. The example below instead uses `create_mirror()` to allocate an independent host snapshot, including on HostSpace.
 
-## Distribution and sparsity contracts
+## 3. Distribution and sparsity contracts
 
 Construct `Distribution(owned_gids, comm)` collectively. GIDs must be nonnegative, below `GlobalOrdinal::max()`, and globally unique. Gaps and arbitrary local ordering are allowed. All ranks participate, including empty ranks.
 
@@ -61,7 +75,7 @@ Construct `Distribution(owned_gids, comm)` collectively. GIDs must be nonnegativ
 - columns within a row may be unsorted, but duplicates are rejected;
 - an empty rank supplies offsets `{0}` and no columns.
 
-`CsrPattern` finalizes the graph, builds a native column map, and converts columns to local column-map indices. These indices are not global IDs and are not necessarily local owned-row indices. Your original column order can change.
+`CsrPattern` finalizes the graph, builds a native column map, and converts columns to local column-map indices. These indices are not global IDs and are not necessarily local owned-row indices. **Your original column order can change.**
 
 By default, `pattern.input_to_entry()(k)` gives the native flat coefficient position corresponding to original CSR input position `k`. `host_input_to_entry()` exposes the same mapping as a borrowed host span. The device mapping is a managed const view.
 
@@ -69,7 +83,7 @@ Passing `keep_input_mapping = false` skips both mappings. You must then assemble
 
 Matrix application and solving require vectors sharing the **same native distribution map object**, not independently constructed equivalent maps. Create vectors from `A.distribution()` or copies of that distribution. For BSR, prepare one `BsrPattern` and reuse its expanded distribution.
 
-## Complete pipeline
+## 4. Complete pipeline
 
 This mesh-independent example creates four rows per rank for a tridiagonal matrix with diagonal `4` and off-diagonals `-1`. It fills coefficients in original CSR order, fills the RHS in a Kokkos kernel, solves, and reads the solution on the host. The manufactured solution is `x = 1`.
 
@@ -128,8 +142,8 @@ int run(krona::mpi::CommView comm) {
                 KOKKOS_LAMBDA(std::size_t row) {
                     const GO gid = first + static_cast<GO>(row);
                     rhs(row, 0) = Scalar{4}
-                        - (gid > 0 ? Scalar{1} : Scalar{0})
-                        - (gid + 1 < total ? Scalar{1} : Scalar{0});
+- (gid > 0 ? Scalar{1} : Scalar{0})
+- (gid + 1 < total ? Scalar{1} : Scalar{0});
                 });
         }
         b.commit();
@@ -173,7 +187,7 @@ int main(int argc, char** argv)
 
 The inner guarded computation reports failures before unwinding across runtime guards. If the application already owns MPI/Kokkos initialization, omit the corresponding initialization guards shown here; Tpetra uses those initialized runtimes. Construct all algebraic objects after Tpetra initialization and release them before its guard exits. Complete custom work before releasing its buffers.
 
-## Obtain data for assembly
+## 5. Obtain data for assembly
 
 Choose the assembly path matching your coefficient layout:
 
@@ -207,13 +221,15 @@ A.commit();
 
 `edit_values()` preserves old values, synchronizing native host/device storage if necessary. CSR/vector `overwrite*()` declares a complete overwrite and avoids copying old host contents to device. It does not zero the array: assign every entry or explicitly clear before additive assembly. BSR overwrite still uses native ReadWrite access in Trilinos 17.2.1 and may synchronize old values.
 
-Changing coefficients does not require `resumeFill()` or a new graph. Each matrix edit/overwrite request advances `revision()`, including `set_values*()`; reads do not. Reuse the solver after coefficient updates. The next preconditioner preparation detects changes collectively, even if only one rank edited its matrix.
+Each matrix edit/overwrite request advances `revision()`, including `set_values*()`; reads do not. Reuse the solver after coefficient updates. The next preconditioner preparation detects changes collectively, even if only one rank edited its matrix.
 
-`native()` exposes an `RCP` for advanced interoperability, bypassing wrapper checks. Synchronize native edits yourself, then call `A.mark_modified()` so revision-aware preconditioning sees them. Do not change native graph/maps behind an existing pattern or retain stale local views across native storage changes.
+`native()` exposes an `RCP` for advanced interoperability, bypassing wrapper checks. Synchronize native edits yourself, then call `A.mark_modified()` so revision-aware preconditioning sees them. 
+
+If the sparsity pattern or distribution changes, build a new pattern, matrix, and any associated assembly plans. Reacquire native views after any operation that replaces their backing storage. Do not change native graph/maps behind an existing pattern or retain stale local views across native storage changes.
 
 Distribution/pattern/matrix/vector `native()` accessors return a reference to their retained handle. Copy that `RCP` by value to retain the native object independently; retaining a reference to the wrapper's handle does not extend its lifetime. This does not relax the solver/preconditioner's separate requirement that the KRONA matrix wrapper outlive them.
 
-## Access batches and synchronization
+## 6. Access batches and synchronization
 
 `Vector::edit/read/overwrite` return rank-two native views accessed as `values(local_row, 0)`. Matrix `edit_values/read_values/overwrite_values` return flat coefficient views. Every such call opens or joins a pending access batch on the supplied `Exec`, including read-only access.
 
@@ -226,7 +242,7 @@ Distribution/pattern/matrix/vector `native()` accessors return a reference to th
 
 Access acquisition can itself trigger native host/device synchronization. The contract is that the subsequent custom kernels are asynchronous until committed, not that obtaining a view is guaranteed nonblocking.
 
-## Fixed-size block systems
+## 7. Fixed-size block systems
 
 `BsrPattern(block_graph, B)` expands block GID `g` to point GIDs `g*B + c`, for `c = 0..B-1`. Local vector order is block/cell first, then component. All ranks must use the same positive block size; expansion validates local/global bounds. `block_distribution()` indexes blocks; `distribution()` indexes scalar DOFs.
 
@@ -248,7 +264,7 @@ Host input and rank-one `set_values_async()` input use original graph-entry orde
 
 For direct assembly, `edit_blocks()`, `overwrite_blocks()`, and `read_blocks()` expose `(native_entry, equation, variable)` views. They adapt native dense-block layout; do not assume the flat coefficient view is row-major. An entry-map position indexes a whole block, not its first scalar coefficient. Commit the matrix after device access. Solving uses the same `Solver` API with the expanded-distribution vectors.
 
-## Mesh numbering and face assembly
+## 8. Mesh numbering and face assembly
 
 `build_cell_numbering(mesh, comm)` collectively creates rank-contiguous algebraic cell GIDs in existing owned-cell order. It exchanges these IDs to every mesh ghost on a private MPI communicator. It does not use original mesh GIDs, geometry, or device storage. The mesh/communicator and halo plan must agree, including complete unique receive coverage of ghost cells.
 
@@ -270,7 +286,7 @@ The entry map contains managed const views. The same plan serves CSR and BSR mat
 
 External boundary faces have no off-diagonal map entry; their discretization usually contributes to the owned diagonal and RHS. The plan does not calculate those coefficients or boundary terms. If parallel face kernels share matrix/RHS destinations, including multiple faces connecting the same pair of cells, use atomic accumulation or a row-owned assembly strategy. Clear coefficients/RHS before additive assembly. Rebuild the plan after topology, halo, or local numbering changes.
 
-## Copy fields to and from vectors
+## 9. Copy fields to and from vectors
 
 Include `<krona/linalg/field_transfer.hpp>`. Transfers copy/convert values between separate allocations; they do not bind vectors to fields. Component strides are respected and field ghost/boundary tails are preserved.
 
@@ -299,7 +315,7 @@ Total component width and actual cell order must match the intended algebraic DO
 
 The copying kernels live in `<krona/fields/transfer.hpp>`, independent of Tpetra. `fields::copy_to_dofs_async(exec, input, dofs)` and `copy_from_dofs_async(exec, dofs, output)` work with rank-one Kokkos DOF views and fields/packs. DOF extent divided by pack width selects the cell prefix. Their blocking counterparts fence `exec`, but cannot clear a vector owner's pending-access flag: callers using native vector views must still commit that vector. The linalg adapters handle access tracking for you.
 
-## Solver and preconditioner controls
+## 10. Solver and preconditioner controls
 
 | `SolverOptions` member | Default / meaning |
 | --- | --- |
@@ -321,9 +337,7 @@ The application must choose an algorithm/preconditioner appropriate to the matri
 
 The solver uses the initial true residual to accept an already-converged guess and configure the stopping threshold:
 
-$$
-\tau=\max(\mathrm{absolute\_tolerance},\mathrm{relative\_tolerance}\,R),
-$$
+$$\tau=\max(\mathrm{absolute\_tolerance},\mathrm{relative\_tolerance}\,R),$$
 
 where `R = ||b||_2` for a nonzero RHS and `R = ||b-A*x_initial||_2` otherwise. This scaling and the Belos stopping controls do not depend on final verification.
 
@@ -351,7 +365,7 @@ For BSR on Trilinos 17.2.1, `SCHWARZ` requires zero overlap and defaults its inn
 
 A custom preconditioner factory receives `(RCP<const native_matrix_in_PrecScalar>, previous_operator)` and returns a nonnull compatible native operator. It is called initially and after collective refresh decisions; it may update/reuse the previous object. Domain/range maps must match the matrix distribution; local subdomain solvers need a compatible wrapper such as SCHWARZ. Solver and preconditioner objects cache mutable workspace and are not reentrant.
 
-## Completion and lifetime rules
+## 11. Completion and lifetime rules
 
 | Operation | Completion behaviour |
 | --- | --- |

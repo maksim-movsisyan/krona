@@ -7,12 +7,22 @@ The interface has two parts:
 | Object | Purpose |
 | --- | --- |
 | `MeshStorage<Exec>` | Attaches selected arrays from `host::MeshPart` and exposes a base mesh view. |
-| `AuxConnectivityStorage<Exec>` / `AuxGeometryStorage<Exec>` | Attach selected groups from already-built host auxiliary caches. No `MeshPart` argument is needed. |
+| `AuxConnectivityStorage<Exec>` / `AuxGeometryStorage<Exec>` | Attach selected groups from already-built host auxiliary caches. |
 | `MeshView<Space>` / `AuxConnectivityView<Space>` / `AuxGeometryView<Space>` | Read-only, non-owning descriptors copied into kernels. `Space` is a memory space; storage is parameterized by an execution space. |
 
 Storage neither builds topology/metrics nor performs halo exchanges. Kokkos must be initialized before creating storage. The source mesh must already contain every requested group.
 
-## Load, attach aux and use a kernel
+## Contents
+
+- [1. Load, attach aux and use a kernel](#1-load-attach-aux-and-use-a-kernel)
+- [2. Select base mesh data](#2-select-base-mesh-data)
+- [3. Select auxiliary data](#3-select-auxiliary-data)
+- [4. Ownership and lifetime](#4-ownership-and-lifetime)
+- [5. Halo metadata](#5-halo-metadata)
+- [6. The issue of asynchrony (!)](#6-the-issue-of-asynchrony-)
+- [7. Validate selected views](#7-validate-selected-views)
+
+## 1. Load, attach aux and use a kernel
 
 This example loads a prepared HDF5 mesh, constructs host caches, attaches them and sums `A / h` over each owned cell's faces. The output is a separate writable Kokkos array.
 
@@ -83,7 +93,7 @@ int main(int argc, char** argv) {
 
 Use local indices inside kernels. Array length is available through `.extent(0)`; empty local meshes are supported. A kernel can access only memory spaces accessible to its execution space.
 
-## Select base mesh data
+## 2. Select base mesh data
 
 Header: `krona/mesh/device/mesh_storage.hpp`. Combine `MeshData` flags with `|` and pass them in `MeshOptions::data`. The default is `FiniteVolume`; sizes are always present.
 
@@ -114,7 +124,7 @@ Header: `krona/mesh/device/mesh_storage.hpp`. Combine `MeshData` flags with `|` 
 
 With `faces_grouped == false`, use the neighbour ID to identify the face category. Storage does not group faces, renumber entities or generate missing geometry. Patch strings, global IDs and donor ranks are not part of `MeshView`.
 
-## Select auxiliary data
+## 3. Select auxiliary data
 
 Header: `krona/mesh/device/aux_storage.hpp`.
 
@@ -134,7 +144,7 @@ Cache counts come from the cache itself. Storage cannot establish that a cache b
 
 Auxiliary views are independent descriptors, outside `MeshView`. Pass only those a kernel needs; `has(flag)` and convenience predicates such as `has_cell_faces()` report attached groups.
 
-## Ownership and lifetime
+## 4. Ownership and lifetime
 
 Storage chooses its behaviour from `Exec::memory_space`:
 
@@ -153,19 +163,19 @@ Storage chooses its behaviour from `Exec::memory_space`:
 
 Kernel views expose const data. Store solver fields and temporary results in separate writable arrays, as in the example. Constructor failures pass through `mpi::guarded`; pending device copies are drained before aborting.
 
-## Halo metadata
+## 5. Halo metadata
 
-When `MeshData::Halo` is selected, `mesh_storage.halo_plan()` returns a `host::HaloPlanView` containing `nb_ranks`, `send_offsets` and `recv_offsets`. It stays on the CPU for MPI scheduling; do not capture it in GPU kernels.
+When `MeshData::Halo` is selected, `mesh_storage.halo_plan()` returns a `host::HaloPlanView` containing `nb_ranks`, `send_offsets` and `recv_offsets`. It stays on the CPU for MPI scheduling; **do not capture it in GPU kernels.**
 
 The corresponding gather/scatter maps are `mesh.halo.send_owned_local` and `mesh.halo.recv_ghost_local` in the execution space's memory. Peer offsets count cells in those maps, not scalar entries or bytes. The CPU path borrows the host plan; the copying path owns a small host copy of the peer metadata.
 
 Neither storage construction nor taking `halo_plan()` communicates field values. Use a halo exchange implementation with the matching maps, plan and communicator rank numbering when ghost fields need updating.
 
-## The issue of asynchrony (!)
+## 6. The issue of asynchrony (!)
 
 Storage constructors are synchronous with respect to data upload. The optional Exec exec = {} argument selects the execution-space instance used for allocations and copies. On the copying path, all selected transfers are completed by exec.fence() before the constructor returns. For Kokkos::HostSpace, storage borrows the host arrays and performs neither uploads nor a fence. Subsequent kernel launches may still be asynchronous; completing them before releasing their backing storage remains the caller’s responsibility.
 
-## Validate selected views
+## 7. Validate selected views
 
 Header: `krona/mesh/device/validation.hpp`.
 
@@ -183,10 +193,3 @@ The call waits for its reductions and performs no MPI collectives. Keep the arra
 `valid_halo_plan(mesh, plan, rank, comm_size)` checks host peer metadata against map lengths. `duplicate_halo_receives(exec, mesh)` checks repeated receive destinations using temporary storage. Element-specific topology checks are also available as validation kernels; none of these establish global manifoldness or matching remote messages.
 
 Counters are diagnostics, not automatic fatal errors. As in the example, explicitly pass `result.ok()` to `mpi::require` when invalid data must abort the job.
-
-## Module tests
-
-`tests/mesh/device` uses the common Kokkos test runner in the configured execution
-space. It checks selected groups, CPU borrowing or device copies, storage lifetime
-contracts, auxiliary attachment, empty views and validation counters. Host topology,
-geometry and MPI migration algorithms are tested separately in `tests/mesh/host`.

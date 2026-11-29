@@ -2,16 +2,26 @@
 
 `krona::transport::scalar::convection` adds finite-volume convection of one scalar to a linear system or a matrix-free residual. The application supplies the face mass flux and, optionally, reconstruction inputs. The module does not compute velocity, gradients, limiters or a solution.
 
-## Equation and signs
+## Contents
 
-The spatial equation uses the outward integrated flux sum:
+- [1. Equation and signs](#1-equation-and-signs)
+- [2. Objects and dependencies](#2-objects-and-dependencies)
+- [3. Prepare the mesh and boundary conditions](#3-prepare-the-mesh-and-boundary-conditions)
+- [4. Matrix-free residual](#4-matrix-free-residual)
+- [5. Overlap with halo exchange](#5-overlap-with-halo-exchange)
+- [6. Assemble and solve](#6-assemble-and-solve)
+- [7. Boundary profiles](#7-boundary-profiles)
+- [8. Reconstruction](#8-reconstruction)
+- [9. Reuse a fixed upwind matrix](#9-reuse-a-fixed-upwind-matrix)
+- [10. Asynchrony, diagnostics and storage](#10-asynchrony-diagnostics-and-storage)
 
-$$
-\sum_{f\in\partial K} m_{Kf}\,\phi_f = S_K V_K,
-\qquad r=b-A\phi.
-$$
+## 1. Equation and signs
 
-`m` is **integrated mass per unit time**, signed along the stored owner-outward unit normal. It already includes density and face area. On an inner face, positive `m` selects the owner; negative `m` selects the neighbour. On a physical boundary, positive `m` is outflow and negative `m` is inflow, including reverse flow on an outlet patch.
+For cell $K$, let $m_{Kf}$ be the mass flow rate through face $f$, positive out of $K$. The convection operator adds the negative outward scalar flux sum to the integrated residual.
+
+$$r_K^{\mathrm{conv}}=-\sum_{f\in\partial K}m_{Kf}\,\phi_f.$$
+
+The provider returns `m` in the stored owner-outward orientation. This rate already includes density and face area. On an inner face, positive `m` selects the owner and negative `m` selects the neighbour. On a physical boundary, positive `m` is outflow and negative `m` is inflow, including reverse flow on an outlet patch.
 
 The matrix is always donor-cell upwind. A reconstructed donor value is `phi_donor + increment`; the increment enters the RHS explicitly. Thus:
 
@@ -20,9 +30,9 @@ The matrix is always donor-cell upwind. A reconstructed donor value is `phi_dono
 - Boundary outflow: diagonal `m`, reconstruction RHS `-m * increment`.
 - Boundary inflow: RHS `-m * prescribed_value`.
 
-Residual contributions are the **negative outward flux sum**, without cell-volume division. A `FixedValue` is used on inflow; it is not imposed on convective outflow. A mass flux depending on the unknown is treated as frozen: its derivatives do not enter this matrix.
+For a rate per unit volume, divide the integrated residual by $V_K$. The default inflow policy samples `FixedValue`, and outflow uses the interior trace. The matrix holds the supplied mass flux fixed, including when the flux provider reads the unknown.
 
-## Objects and dependencies
+## 2. Objects and dependencies
 
 | Object | Responsibility |
 | --- | --- |
@@ -38,7 +48,7 @@ Residual contributions are the **negative outward flux sum**, without cell-volum
 
 The `krona::transport_scalar_convection` target needs mesh-device, scalar-boundary, reconstruction, fields and MPI support; it does not depend on Trilinos. The optional `assembly.hpp` adapter and algebra solve require linear algebra. Convection and diffusion keep separate plans: convection does not need diffusion distances or interpolation metrics.
 
-## Prepare the mesh and boundary conditions
+## 3. Prepare the mesh and boundary conditions
 
 The snippets assume active MPI/Kokkos and a prepared host partition `host`. Use one execution instance for inputs, contributions and status.
 
@@ -99,7 +109,7 @@ const auto flux = XVelocityFlux{Real{1}, Real{3}};
 
 Inner contexts contain `face`, `owner`, `neighbour`, face position `x/y/z`, unit normal `nx/ny/nz`, `area` and `time`. Boundary callables receive `boundary::FaceContext<Real>`. MPI interface copies must represent the same physical mass flux with their respective normal signs; convection does not reconcile them.
 
-## Matrix-free residual
+## 4. Matrix-free residual
 
 ```cpp
 Kokkos::View<Real*, Space> q("q", m.sizes.n_cells);
@@ -114,9 +124,9 @@ convection.add_residual_async(q, residual, boundary, status, flux);
 
 `q` must cover all real cells, including current MPI ghosts. Output must cover the owned prefix; its tail is untouched. Both may be strided rank-one component views. Input and output storage must not overlap, including partial/strided aliases. The runtime catches an identical starting pointer, not every possible overlap.
 
-The base scalar loop reads cell centres and samples prescribed inflow directly from the boundary conditions. Reconstruction formulas and external gradient or limiter preparation can have their own sample requirements.
+The base scheme reads cell-centred scalar values and samples prescribed inflow directly from the boundary conditions. Reconstruction formulas and external gradient or limiter preparation can have their own sample requirements.
 
-## Overlap with halo exchange
+## 5. Overlap with halo exchange
 
 Use `add_inner_*_async` and `add_boundary_*_async` to split a full contribution. The inner calls accept a half-open `krona::transport::FaceRange{begin, end}`. With grouped faces, `[0, n_internal_faces)` connects owned cells and `[n_internal_faces, n_inner_faces)` connects owned cells to MPI ghosts. Use `{}` for all inner faces or `{begin, -1}` to select through the last inner face. An empty interval adds nothing.
 
@@ -134,11 +144,11 @@ convection.add_inner_residual_async(q, residual, status, interface_faces, flux, 
 halo_exchange.wait();
 ```
 
-The example uses the same execution instance for halo unpacking and convection. Register and exchange all ghost data read by the selected faces, including gradients or factors required by the reconstruction. The early calls must only read data that are already ready. In particular, a custom stencil on a face between owned cells can still sample ghosts. The base scalar view for a boundary-only residual can be an owned prefix. Its reconstruction and flux providers still need the inputs their formulas read.
+**The example uses the same execution instance for halo unpacking and convection.** Register and exchange all ghost data read by the selected faces, including gradients or factors required by the reconstruction. The early calls must only read data that are already ready. In particular, a custom stencil on a face between owned cells can still sample ghosts. The base scalar view for a boundary-only residual can be an owned prefix. Its reconstruction and flux providers still need the inputs their formulas read.
 
 The same split is available for system assembly and correction-only updates. Use disjoint inner ranges and submit the physical patches once per contribution. A full call scans each owned cell's face list once. Splitting the inner work scans those lists for each nonempty range.
 
-## Assemble and solve
+## 6. Assemble and solve
 
 ```cpp
 #include <krona/transport/scalar/assembly.hpp>
@@ -195,7 +205,7 @@ convection.add_residual_async(phi_iterate, target.rhs, boundary, status, flux, r
 
 The matrix pass keeps the upwind couplings and outflow diagonal. The residual pass supplies the full flux contribution, including prescribed inflow and reconstruction. The same flag is available on the inner and boundary system calls.
 
-## Boundary profiles
+## 7. Boundary profiles
 
 Profiles belong to **boundary conditions**. Convection samples them through `FixedValueInflow`; there is no separate convection profile registry.
 
@@ -241,14 +251,16 @@ struct MyInflow {
             return Real{2} + c.time; // Application's explicit fallback.
     }
 };
-// At the call site, with ready inputs:
+// At the call site, with ready inputs and an initialized residual.
+status.begin_async();
 convection.add_residual_async(q, residual, boundary, status, flux,
     cv::NoReconstruction{}, MyInflow{}, Real{0.5});
+(void)status.check();
 ```
 
 The callable must be device-copyable and compile for every condition alternative in that manager. It is evaluated only on inflow faces.
 
-## Reconstruction
+## 8. Reconstruction
 
 Compute inputs and publish all sampled ghosts before submitting convection. In this example `dq` stores the three Cartesian derivatives for every real cell.
 
@@ -279,7 +291,7 @@ const auto reconstruction = cv::make_reconstruction(rec::limited(raw, factors));
 
 For QUICK, pass a stencil supplying explicit `face(f)` and `boundary_side(f)` methods to `face_profiles`. Its declared `required_input_size()` covers the largest value index used on this rank. Keep all sampled data current and disjoint from written storage. Choose the concrete formula on the host for each launch. See [Reconstruction](NUMERICS-RECONSTRUCTION.md) for the custom stencil contract.
 
-## Reuse a fixed upwind matrix
+## 9. Reuse a fixed upwind matrix
 
 For deferred reconstruction updates, first assemble the equation with `NoReconstruction`, including prescribed inflow, sources and other fixed terms. Save that **base RHS without reconstruction** and commit the matrix. Each outer iteration updates the reconstruction inputs, restores the saved base RHS and adds the current reconstruction difference:
 
@@ -295,7 +307,7 @@ rhs.commit();
 
 This gives the same RHS as full reconstructed assembly with those inputs. It includes inner-face and outflow increments, repeats no prescribed inflow/source contribution and touches no matrix coefficient or revision. Do not accumulate previous iterations' corrections. Rebuild the matrix/base equation if mass flux changes; refresh the base RHS when prescribed inflow or other fixed terms change. Use time and inputs consistent with that base equation. Outer convergence belongs to the application; one linear solve only solves its current frozen system.
 
-## Asynchrony, diagnostics and storage
+## 10. Asynchrony, diagnostics and storage
 
 | Operation | Completion contract |
 | --- | --- |

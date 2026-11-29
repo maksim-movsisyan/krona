@@ -10,7 +10,15 @@ It does not store fields, include velocity in the thermodynamic state, compute t
 namespace thermo = krona::thermodynamics;
 ```
 
-## Available models
+## Contents
+
+- [1. Available models](#1-available-models)
+- [2. Thermodynamic state](#2-thermodynamic-state)
+- [3. IdealGas](#3-idealgas)
+- [4. Constant-density materials](#4-constant-density-materials)
+- [5. Requirements for a custom EOS](#5-requirements-for-a-custom-eos)
+
+## 1. Available models
 
 | Model | Purpose | Default parameters |
 |---|---|---|
@@ -22,7 +30,7 @@ Use the constant-density models when the flow model prescribes density. Use an a
 
 `Real` defaults to `ComputeReal` and stores the model parameters. Evaluation methods deduce a separate scalar type `S` from their arguments and return results in `S`. Pass both arguments with the same floating-point type. `IdealGas::cv()` and `cp()` compute their results in `Real`; the state conversions then cast the heat capacities to `S` before using them.
 
-## Thermodynamic state
+## 2. Thermodynamic state
 
 `State<S>` is a value object containing:
 
@@ -38,7 +46,7 @@ Use the constant-density models when the flow model prescribes density. Use an a
 
 The implementation performs no unit conversion. Use one consistent unit system for inputs and parameters. `State` does not store heat capacities, velocity, specific total energy, or energy per unit volume. Its default-initialized zeros are not a valid ideal-gas state.
 
-## IdealGas
+## 3. IdealGas
 
 Set parameters, call `validate()` on the host, then reuse the model:
 
@@ -58,14 +66,8 @@ const auto from_hs = gas.from_hs(q.enthalpy, q.entropy);
 
 The model uses
 
-$$
-c_v=\frac{R}{\gamma-1},\qquad c_p=\gamma c_v,\qquad
-\rho=\frac{p}{RT},\qquad e=c_vT,\qquad h=c_pT,
-$$
-$$
-s=c_p\ln\frac{T}{T_{\rm ref}}-R\ln\frac{p}{p_{\rm ref}},
-\qquad a=\sqrt{\gamma RT}.
-$$
+$$c_v=\frac{R}{\gamma-1},\qquad c_p=\gamma c_v,\qquad \rho=\frac{p}{RT},\qquad e=c_vT,\qquad h=c_pT,$$
+$$s=c_p\ln\frac{T}{T_{\rm ref}}-R\ln\frac{p}{p_{\rm ref}}, \qquad a=\sqrt{\gamma RT}.$$
 
 The reference parameters set the entropy zero: `s(T_ref, p_ref) = 0`. They do not shift the energy reference; this model always uses `e = cv*T` and `h = cp*T`.
 
@@ -108,7 +110,7 @@ algorithm needs either property. Acoustic evaluation is an optional capability
 outside the existing `AcousticEOS` concept.
 
 For the velocity and energy conversion that precedes evaluation from
-`(rho,e)`, see [Conservative flow states](FLOW.md).
+`(rho,e)`, see [FLOW](FLOW.md).
 
 ### Evaluation in a kernel
 
@@ -131,7 +133,7 @@ exec.fence("density ready");
 
 `from_pT()` returns the complete state, including entropy and its logarithms. If that state is needed by several operations, evaluate it once in the kernel and reuse the local result.
 
-## Constant-density materials
+## 4. Constant-density materials
 
 ```cpp
 thermo::ConstantDensity<double> liquid{1000.0};
@@ -147,15 +149,13 @@ const double h = thermal_liquid.enthalpy(100000.0, 300.0);  // 113500 J/kg.
 
 For `ThermalConstantDensity`, with `C = specific_heat`:
 
-$$
-\rho=\text{constant},\qquad e=C(T-T_{\rm ref}),\qquad h=e+p/\rho.
-$$
+$$\rho=\text{constant},\qquad e=C(T-T_{\rm ref}),\qquad h=e+p/\rho.$$
 
 `e(T_ref) = 0`, so a negative internal energy below the reference temperature is not itself an error. Entropy, sound speed and temperature inversions are not supplied.
 
 Both models validate finite positive density. The thermal model also requires finite positive specific heat and reference temperature. Their device-callable evaluation methods perform no input-domain checks; callers must supply physically admissible values. In particular, `density(T)` simply returns the parameter regardless of its argument.
 
-## Requirements for a custom EOS
+## 5. Requirements for a custom EOS
 
 There is no base class, virtual dispatch, or runtime registration. Supply a device-copyable model with `const` evaluation methods, and pass it as the consumer's template argument/value. Different consumers require different capabilities.
 
@@ -244,13 +244,3 @@ For a custom characteristic policy, `context` is `boundary::FaceContext<S>`, and
 `IdealGas` has specialized Riemann adapters that avoid entropy/logarithm evaluation. They return invalid-state markers for rejected inputs rather than calling the full EOS's aborting conversion. Generic adapters retain the custom EOS's own domain/error behaviour. The `ShiftedIdealGas` example takes the generic path and is incompatible with the supplied `Roe` energy relation.
 
 When adding an EOS, verify conversion round trips, `h = e + p/rho`, sound speed, and any supplied derivatives over its intended domain. Check that every selected consumer supports its energy reference and other physical assumptions; passing `AcousticEOS` establishes only the two C++ signatures.
-
-## Validation, ownership and execution
-
-The supplied models are aggregates: construction does not call `validate()`. Validate parameters before use and after changing them. `validate()` is local host work using `mpi::require`; it launches no kernels and performs no collective communication.
-
-`IdealGas::from_pT()` rejects nonfinite/nonpositive `p,T` through `Kokkos::abort`; `from_rhoe()` first rejects nonfinite/nonpositive `rho,e`. The entropy inversions eventually call `from_pT()`, but do not separately validate every intermediate expression. `rhoe_derivatives()`, `cv()` and `cp()` do not check their inputs/parameters. There is no complete postcheck of all derived state members: keep parameters and states within the representable range of the evaluation scalar type, not merely finite at input.
-
-The built-in models own only scalar parameters; `State` owns its seven scalar results. Evaluation allocates no arrays and retains no references to the input arguments. Model copies captured by `KOKKOS_LAMBDA` copy the parameter values. A custom tabulated model must define its own buffer ownership and lifetime.
-
-All thermodynamic evaluation methods are inline calculations in the calling host/device context. They do not enqueue work, synchronize an execution space, update fields, or exchange ghosts. An enclosing `parallel_for` may be asynchronous; synchronize before host access, destruction/reallocation, or consumers on unrelated execution instances. On the same execution instance, dependent kernels can run in submission order without an intermediate fence. No EOS method performs an MPI barrier or halo exchange.

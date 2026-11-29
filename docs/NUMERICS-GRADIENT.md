@@ -10,7 +10,18 @@
 
 The scheme kernels live under `gradient/detail/`. Read `green_gauss_cell.hpp` for the cell sweep, `green_gauss_face.hpp` for the face sweep, and `least_squares.hpp` for both preparation and application of the fit. The two cell sweeps share `cell_accumulator.hpp`, which keeps the sum for each field component and writes the finished gradient. The setup checks live in `validation.hpp` in the same directory.
 
-## Input and output
+## Contents
+
+- [1. Input and output](#1-input-and-output)
+- [2. Select a scheme and prepare the mesh data](#2-select-a-scheme-and-prepare-the-mesh-data)
+- [3. Complete scalar example](#3-complete-scalar-example)
+- [4. Application interfaces](#4-application-interfaces)
+- [5. Compute a subset of owned cells](#5-compute-a-subset-of-owned-cells)
+- [6. Project gradients for explicit corrections](#6-project-gradients-for-explicit-corrections)
+- [7. Precision and plan storage](#7-precision-and-plan-storage)
+- [8. Asynchrony and lifetime](#8-asynchrony-and-lifetime)
+
+## 1. Input and output
 
 Input components use the extended cell layout:
 
@@ -22,7 +33,7 @@ Input components use the extended cell layout:
 
 External face `f` reads input slot `n_cells + (f - n_inner_faces)`. These slots contain physical face values, not values at reflected ghost-cell centres. `required_input_size()` returns `n_cells + n_bfaces`.
 
-The operator does not fill boundaries or exchange ghosts. In an application, update owned values, complete the required input halo exchange, fill physical boundary slots, then submit the gradient calculation. Boundary values can come from the scalar/physical boundary managers or your own code. Patch labels and condition objects are not inputs to this operator.
+The operator does not fill boundaries or exchange ghosts. **In an application, update owned values, complete the required input halo exchange, fill physical boundary slots, then submit the gradient calculation.** Boundary values can come from the scalar/physical boundary managers or your own code. Patch labels and condition objects are not inputs to this operator.
 
 Outputs need at least `n_own` entries per component. A call replaces gradients in the requested owned-cell interval; output initialization is not required for those cells. Other entries, including any allocated ghost or boundary slots, remain unchanged. Allocate `n_cells` output entries and perform a separate halo exchange if a later algorithm needs ghost gradients.
 
@@ -38,7 +49,7 @@ Input and output components in one call must have the same floating-point value 
 
 Keep written outputs disjoint from input data and from each other. Aliasing is not detected. Application calls check descriptors and ranges, not the finiteness of every field value; supply valid numerical inputs.
 
-## Select a scheme and prepare the mesh data
+## 2. Select a scheme and prepare the mesh data
 
 ```cpp
 namespace gradient = krona::numerics::gradient;
@@ -72,10 +83,7 @@ For Green–Gauss, an interior face value is `w*phi_owner + (1-w)*phi_neighbour`
 
 Both Green–Gauss implementations compute the same discrete expression:
 
-$$
-\nabla\phi_P \approx \frac{1}{V_P}\sum_{f\in P}
- A_f\,\mathbf n_{P,f}\,(\phi_f-\phi_P).
-$$
+$$\nabla\phi_P \approx \frac{1}{V_P}\sum_{f\in P} A_f\,\mathbf n_{P,f}\,(\phi_f-\phi_P).$$
 
 Subtracting the cell value makes the contribution of a constant field zero on every face. The cell sweep reverses the stored face normal when working on the neighbour. The face sweep uses the same sample difference on both sides: reversing the normal and reversing the difference in the neighbour formula cancel each other.
 
@@ -83,16 +91,13 @@ Their traversal and summation order differ. The face implementation uses atomic 
 
 Least squares fits sample differences using weights `1 / |d|^2`:
 
-$$
-\min_{\mathbf g}\sum_s
- \frac{(\mathbf d_s\cdot\mathbf g-(\phi_s-\phi_P))^2}{|\mathbf d_s|^2}.
-$$
+$$\min_{\mathbf g}\sum_s \frac{(\mathbf d_s\cdot\mathbf g-(\phi_s-\phi_P))^2}{\vert{}\mathbf d_s\vert{}^2}.$$
 
 A sample is the opposite cell across an interior face, including a stored MPI ghost, or the external face centroid. The stencil uses face adjacency, not all node neighbours. Preparation scales displacements, forms a 3-by-3 matrix, and checks its Cholesky pivots relative to the matrix trace. A singular or insufficiently resolved 3D stencil terminates setup; there is no automatic lower-dimensional fit or scheme fallback.
 
 After solving the local matrix, preparation stores a three-component weight for each entry of the cell's face list. Applying the scheme multiplies each stored vector by the current sample-minus-cell value and adds the result. The same weights serve every field component because the fit uses the same mesh points.
 
-## Complete scalar example
+## 3. Complete scalar example
 
 Assume MPI and Kokkos are initialized and `host_mesh` is a prepared `mesh::host::MeshPart` with geometry and grouped faces. The following example computes the gradient of `phi = 2*x - 3*y + 0.75*z`. It sets all input samples analytically, including ghosts and boundary slots; a solver would obtain those entries through halo exchange and boundary filling instead.
 
@@ -172,7 +177,7 @@ options.interpolation = gradient::Interpolation::AuxiliaryWeights;
 
 When a requirement mask is `None`, an empty corresponding device auxiliary view is also valid. The generic example builds empty caches in that case. Keep host cache objects alive on HostSpace, where device storage borrows their arrays.
 
-## Application interfaces
+## 4. Application interfaces
 
 | Method | Inputs and outputs |
 | --- | --- |
@@ -217,7 +222,7 @@ krona::execution::complete(exec, [&] {
 
 For this example, `op.apply_async(q, g)` would produce the same component mapping. `apply_set_async()` is useful when the desired inputs or output positions do not form one complete field. Each individual `std::array` has one concrete view type; use compatible view descriptors when collecting components from different layouts. All inputs and outputs in a batch still share one scalar precision.
 
-## Compute a subset of owned cells
+## 5. Compute a subset of owned cells
 
 `CellRange{begin, end}` is a half-open owned-cell interval. Defaults are `begin = 0`, `end = -1`; `-1` resolves to `n_own`.
 
@@ -232,7 +237,7 @@ Ranges must satisfy `0 <= begin <= end <= n_own`. An empty range submits no kern
 
 The cell schemes traverse only selected cell rows. `GreenGaussFace` clears only the selected cells but scans all local faces for each nonempty range call; splitting its application into many ranges repeats that scan. Output entries outside the selected interval are preserved.
 
-## Project gradients for explicit corrections
+## 6. Project gradients for explicit corrections
 
 `correction.hpp` provides a numerical projection, not a boundary condition or a diffusion flux. It reads existing gradients and applies a caller-supplied geometric vector. It does not compute or exchange gradients itself.
 
@@ -250,9 +255,7 @@ For scalar component `c`, use `cell_gradients(field, c)`: it selects field compo
 
 For a cell gradient, the projection is:
 
-$$
-\delta_P=\mathbf t\cdot\nabla\phi_P.
-$$
+$$\delta_P=\mathbf t\cdot\nabla\phi_P.$$
 
 Evaluate it inside your own kernel:
 
@@ -284,7 +287,7 @@ $$
 | `interior(context, tx, ty, tz)` | Structural adapter: reads `context.owner`, `neighbour`, `owner_weight`. |
 | `NoCorrection` | Same evaluation forms, returning zero without a gradient provider. |
 
-A boundary tangential increment uses `t = x_face - x_owner - h*n`, where `n` is the unit outward normal and `h = (x_face - x_owner).dot(n)`. An interior nonorthogonal diffusion projection can use `t = A*(n - d/(d.dot(n)))`, where `d = x_neighbour - x_owner`, `n` is the unit owner-to-neighbour normal, `A` is the face area and the denominator is nonzero. These vectors have different units: the caller chooses the vector and applies any transport coefficient, flux sign or other scaling. No area or coefficient is added by the correction policy itself. Boundary and diffusion modules retain their existing implementations until explicitly migrated to this interface.
+A boundary tangential increment uses `t = x_face - x_owner - h*n`, where `n` is the unit outward normal and `h = (x_face - x_owner).dot(n)`. An interior nonorthogonal diffusion projection can use `t = A*(n - d/(d.dot(n)))`, where `d = x_neighbour - x_owner`, `n` is the unit owner-to-neighbour normal, `A` is the face area and the denominator is nonzero. These vectors have different units: the caller chooses the vector and applies any transport coefficient, flux sign or other scaling. No area or coefficient is added by the correction policy itself.
 
 `GradientCorrection` can also hold a custom device-callable provider with the interface `gradients(cell)[axis]`, axes `0,1,2`. Such a provider may read another layout or compute gradients on demand; it need not use `CellGradients` or allocate storage. Its validity and lifetime are caller contracts.
 
@@ -292,7 +295,7 @@ All accessed indices must be in range; gradient components, geometric vectors an
 
 The reader and correction are passed by value into kernels. Construction performs no field-data copies, allocations, kernel launches or MPI. Evaluation runs within the caller's kernel, with no additional submission or synchronization. Order gradient production and correction consumption on the same `Exec` instance, or synchronize their dependency explicitly. Keep all backing allocations alive at stable addresses until every consumer finishes.
 
-## Precision and plan storage
+## 7. Precision and plan storage
 
 `GradientOperator<Exec, Coefficient, Accumulator>` has three independent choices:
 
@@ -308,7 +311,7 @@ The plan borrows compact mesh/auxiliary descriptors and owns only its least-squa
 
 `scheme()`, `name()`, `required_input_size()`, `coefficient_bytes()`, and `execution_space()` inspect the plan without submitting computation. The operator is neither copyable nor movable. Application calls do not allocate per-field work buffers or retain the supplied field bindings for later calls.
 
-## Asynchrony and lifetime
+## 8. Asynchrony and lifetime
 
 | Operation | Completion behaviour |
 | --- | --- |

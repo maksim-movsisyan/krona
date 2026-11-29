@@ -1,34 +1,27 @@
 # Scalar finite-volume solver
 
-`krona::solvers::scalar::Solver` assembles and solves one scalar equation using
-the convection, diffusion, source and transient operators in `transport/scalar`.
-Include `<krona/solvers/scalar/solver.hpp>` and link `krona::solver_scalar` in a
-build with Trilinos enabled.
+`krona::solvers::scalar::Solver` assembles and solves one scalar equation using the convection, diffusion, source and transient operators in `transport/scalar`. Include `<krona/solvers/scalar/solver.hpp>` and link `krona::solver_scalar` in a build with Trilinos enabled.
 
-## Ownership and inputs
+For command-line usage, TOML settings, and example cases, see the [scalar transport application guide](TRANSPORT-SCALAR.md).
 
-The solver owns the CSR matrix, RHS, linear solver, halo buffers, gradient
-and limiter workspace, and accepted time levels. It updates a borrowed,
-writable scalar `FieldView`. The caller can allocate this field with
-`FieldsManager` or a standalone `FieldStorage`. Keep the field allocation,
-mesh data and partition communicator alive for the life of the solver.
-Initialize the owned values before the first solve.
+## Contents
 
-The field contains owned cells and MPI ghosts. Append one slot per physical
-boundary face if the selected reconstruction or nonorthogonal diffusion
-correction needs gradients. The solver exchanges the relevant ghosts and
-fills physical boundary samples when computing gradients. After a solve, the
-owned values are current. The next assembly that needs ghosts or boundary
-samples refreshes them.
+- [1. Ownership and inputs](#1-ownership-and-inputs)
+- [2. Providers and time integration](#2-providers-and-time-integration)
+- [3. Assembly and outer updates](#3-assembly-and-outer-updates)
+- [4. Execution and synchronization](#4-execution-and-synchronization)
 
-Construct the solver with the host partition, matching device mesh and
-cell-to-face incidence, auxiliary geometry and halo plan. Supply the
-auxiliary geometry needed by the selected gradient and diffusion options.
-The finalized scalar boundary manager must use the same mesh and execution
-instance. Use matching halo tags across neighbour ranks and distinct tags
-for exchange groups that can be active simultaneously.
+## 1. Ownership and inputs
 
-## Providers and time integration
+The solver owns the CSR matrix, RHS, linear solver, halo exchanges, gradient and limiter workspace, and accepted time levels. It updates a borrowed, writable scalar `FieldView`. The caller can allocate this field with `FieldsManager` or a standalone `FieldStorage`. Keep the field allocation, mesh data and partition communicator alive for the life of the solver. Initialize the owned values before the first solve.
+
+The field contains owned cells followed by MPI ghosts. If `options.needs_gradients()` is true, append one slot per physical boundary face. This applies to higher-order convection and nonorthogonal diffusion correction. The solver refreshes ghost values and boundary samples before computing gradients. On return from a solve, the owned values are ready. Ghosts and boundary samples may still reflect an earlier iterate.
+
+Construct the solver with the host partition, matching device mesh and cell-to-face incidence, auxiliary geometry view and halo plan. When gradients are needed, attach the metrics selected by `numerics::gradient::requirements()`. Diffusion can compute face normal distances and area-to-distance ratios from the mesh or reuse cached values. The same applies to the face interpolation weights and nonorthogonality vectors used by its correction.
+
+The finalized scalar boundary manager must use the same mesh and execution instance. Use matching halo tags across neighbour ranks and distinct tags for exchange groups that can be active simultaneously.
+
+## 2. Providers and time integration
 
 The caller supplies these policies. They run on the selected execution space.
 
@@ -37,18 +30,11 @@ The caller supplies these policies. They run on the selected execution space.
 | Face flux | Returns the signed, area-integrated mass flow rate at the face. Use a prescribed velocity policy or `FaceMassFlux` for a precomputed face field. At MPI interfaces the copies must represent the same physical flux in their respective owner orientations. |
 | Diffusion law | An `IsotropicDiffusion` law with a callable face coefficient provider. |
 | Source | Returns source density per unit cell volume for each owned cell. The default is zero. |
-| Mass | For transient runs, returns integrated cell mass \(\rho V\) for each owned cell at the requested time level. |
+| Mass | For transient runs, returns integrated cell mass $\rho V$ for each owned cell at the requested time level. |
 
-Supply a flux and diffusion policy to the solve methods. Options::convection
-and Options::diffusion determine which terms enter the equation.
+Supply a flux and diffusion policy to the solve methods. `Options::convection` and `Options::diffusion` determine which terms enter the equation.
 
-For a steady solve, select `TimeScheme::Steady` and call `solve_steady`.
-For a transient solve, initialize the history with the initial field and its
-mass at time zero. `next_time()` exposes the next evaluation time so that
-the caller can bind time-dependent providers before calling `advance`.
-The implicit time step is fixed. BDF2 starts with backward Euler and then
-uses two accepted levels. Each accepted layer stores its own mass values,
-so replacing the current density buffer after a step preserves the history.
+For a steady solve, select `TimeScheme::Steady` and call `solve_steady`. For a transient solve, initialize the history with the initial field and its mass at time zero. `next_time()` exposes the next evaluation time so that the caller can bind time-dependent providers before calling `advance`. The implicit time step is fixed. BDF2 starts with backward Euler and then uses two accepted levels. Each accepted layer stores its own mass values, so replacing the current density buffer after a step preserves the history.
 
 ```cpp
 namespace ss = krona::solvers::scalar;
@@ -69,13 +55,39 @@ for (int step = 0; step < steps; ++step) {
 }
 ```
 
-The example assumes `phi` is a writable one-component `FieldView` and the
-caller supplies the providers and the prepared mesh and boundary objects.
-`solve_steady` and `advance` are collective and blocking. Call them in the
-same order on all ranks. Use the same execution instance for dependent work
-or finish external producers before the solver reads their inputs.
+The example assumes `phi` is a writable one-component `FieldView`. The caller supplies the providers and the prepared mesh and boundary objects.
 
-The base matrix uses upwind convection and two-point diffusion. Selected
-higher-order convection and nonorthogonal diffusion contributions enter as
-explicit RHS corrections in the outer iterations. The result reports the
-linear iteration count for each outer update.
+## 3. Assembly and outer updates
+
+### 1. Assemble the base system
+
+The solver builds the CSR pattern once. Each call to `solve_steady()` or `advance()` assembles fresh coefficients and a base RHS. It evaluates the providers and boundary profiles at time zero for a steady solve and at the new step time for a transient solve.
+
+| Term | Matrix | Base RHS |
+| --- | --- | --- |
+| Time derivative | Diagonal $w_0 M^{n+1}$. | Accepted history $-\sum_{j\ge 1} w_j M^{n+1-j}\phi^{n+1-j}$. |
+| Convection | Donor-cell upwind contributions, including physical outflow. | Prescribed inflow contributions. |
+| Diffusion | Two-point diffusion and the implicit part of the boundary flux. | Prescribed diffusive boundary terms, with zero explicit correction. |
+| Source | Zero. | Integrated source $sV$. |
+
+Here $M=\rho V$ is the integrated cell mass and the time weights $w_j$ include the inverse step size. Each history term uses the mass stored with that accepted scalar field. Spatial assembly evaluates physical boundary contributions through the boundary manager. The physical-face field slots are used by gradients and limiters.
+
+### 2. Update the explicit corrections
+
+When the selected schemes need gradients, each outer pass exchanges the current scalar ghosts, fills the physical boundary samples, and computes owned gradients. Corrected diffusion uses the available gradients when first filling those samples. The gradient workspace starts at zero. If cell limiting and corrected diffusion are both active, the solver refreshes the boundary samples with the new gradients before computing limiter factors. It then exchanges the gradients and active factors across MPI interfaces.
+
+The solver restores the base RHS, adds the selected higher-order convection and nonorthogonal diffusion corrections, and reuses the base matrix. With first-order convection and uncorrected diffusion, all outer passes use the same assembled linear system.
+
+### 3. Solve and accept
+
+Each outer pass solves for the scalar using the current owned field as its initial guess. It applies the configured relaxation and uses that updated field in the next pass. The solver performs the fixed number of passes in `options.outer.iterations`. It requires linear convergence for each frozen system. The full residual with corrections re-evaluated at the final field is outside that check. In particular, `options.linear.verify_residual` checks the frozen linear system.
+
+After the final pass, a transient solve saves the updated owned field and its cell masses in the accepted history and advances the time. The result reports the evaluation time and the linear iteration count of each outer pass. A steady diffusion problem with only prescribed fluxes or gradients requires the caller to provide a reference or handle the constant nullspace.
+
+## 4. Execution and synchronization
+
+`solve_steady()` and `advance()` are collective and blocking. Call them in the same order on every rank. Use the solver's execution instance for dependent work or finish external producers before the solver reads their inputs.
+
+The solver checks base assembly before solving and commits native matrix and vector writes before the collective linear solve. With explicit corrections, the boundary and correction status checks run after the outer loop and before the step is accepted. Device assembly errors reported by these checks and linear nonconvergence both abort the MPI job.
+
+See the operator guides for [convection](TRANSPORT-SCALAR-CONVECTION.md), [diffusion](TRANSPORT-SCALAR-DIFFUSION.md), and [time integration](TRANSPORT-SCALAR-TRANSIENT.md). For stencil inputs, see [gradients](NUMERICS-GRADIENT.md) and [reconstruction](NUMERICS-RECONSTRUCTION.md).

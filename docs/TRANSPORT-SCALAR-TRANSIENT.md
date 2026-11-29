@@ -1,38 +1,41 @@
 # Scalar transient term
 
-`krona::transport::scalar::transient` adds an implicit time derivative to a scalar equation or evaluates its residual. It works on owned cells and takes the time coefficients, current mass and accepted history from the application. It owns no mesh, matrix, field or history storage and does not advance time or solve a system itself.
+`krona::transport::scalar::transient::TransientOperator` adds an implicit time derivative to a scalar system or residual on owned cells. The caller supplies
+the time coefficients, new-time mass and accepted history.
 
 The `krona::transport_scalar_transient` target depends only on execution/Kokkos and MPI support. Native linear algebra is optional and enters through the separate assembly adapter.
 
-## Discretized quantity and signs
+## Contents
+
+- [1. Discretized quantity and signs](#1-discretized-quantity-and-signs)
+- [2. Inputs: mass, history and coefficients](#2-inputs-mass-history-and-coefficients)
+- [3. Assemble, solve and accept steps](#3-assemble-solve-and-accept-steps)
+- [4. Matrix-free temporal residual](#4-matrix-free-temporal-residual)
+- [5. Assemble a correction equation](#5-assemble-a-correction-equation)
+- [6. Storage contracts and custom integration](#6-storage-contracts-and-custom-integration)
+- [7. Ownership, errors and asynchrony](#7-ownership-errors-and-asynchrony)
+
+## 1. Discretized quantity and signs
 
 The operator discretizes the **integrated conservative quantity**
 
-$$
-\frac{d(M_i\phi_i)}{dt},\qquad M_i=\rho_iV_i,
-$$
+$$\frac{d(M_i\phi_i)}{dt},\qquad M_i=\rho_iV_i,$$
 
 not `M_current * d(phi)/dt` when mass changes. For a unit-density scalar, supply the cell volume as its mass.
 
 With derivative weights `w[0 ... N]`:
 
-$$
-\frac{d(M\phi)}{dt}\approx
-w_0M^{n+1}\phi^{n+1}+\sum_{j=1}^{N}w_jM^{n+1-j}\phi^{n+1-j}.
-$$
+$$\frac{d(M\phi)}{dt}\approx w_0M^{n+1}\phi^{n+1}+\sum_{j=1}^{N}w_jM^{n+1-j}\phi^{n+1-j}.$$
 
 Assembly adds
 
-$$
-A_{ii}\mathrel{+}=w_0M_i^{n+1},\qquad
-b_i\mathrel{+}=-\sum_{j=1}^{N}w_jM_i^{n+1-j}\phi_i^{n+1-j}.
-$$
+$$A_{ii}\mathrel{+}=w_0M_i^{n+1},\qquad b_i\mathrel{+}=-\sum_{j=1}^{N}w_jM_i^{n+1-j}\phi_i^{n+1-j}.$$
 
 The residual uses the shared convention `r = b - A*phi`, so this module adds **minus the integrated time derivative**. It does not multiply by volume or divide by the time step again: mass already includes volume, and the weights already include inverse time.
 
 Current mass is frozen during assembly. No derivatives of a mass/density model with respect to the unknown are included.
 
-## Inputs: mass, history and coefficients
+## 2. Inputs: mass, history and coefficients
 
 ### Mass providers
 
@@ -61,7 +64,7 @@ struct CapacityMass {
 };
 ```
 
-### Accepted history
+### History from caller-owned fields
 
 `TimeLevel{mass, field}` pairs an accepted scalar field with the mass from that same time. `field` can be a strided rank-one component. The following indices describe a step while it is being solved.
 
@@ -81,6 +84,32 @@ With changing density, use independent density or mass snapshots, for example `D
 
 **`time_history()` makes no snapshots or array copies.** It stores the supplied descriptors by value. Keep accepted layers unchanged throughout assembly, the solve and any nonlinear/reconstruction outer iterations. Rotate them only when the full time step is accepted. All layers must use the same owned-cell ordering; changed numbering requires external history remapping.
 
+### History stored by `AcceptedHistory`
+
+Include `<krona/transport/scalar/transient/accepted_history.hpp>`. The helper
+owns two buffers for the accepted scalar and, optionally, two buffers for
+the accepted integrated mass. Record the initial state before the first
+solve. After each successful step, `accept_step_async()` copies the owned
+prefix into the other slot and marks it as the latest layer. The former
+latest layer stays in its existing buffer and becomes the older layer.
+
+| Mass across time levels | Declare the helper | Record a layer | Read `N` layers, newest first |
+| --- | --- | --- | --- |
+| Same mass provider at both levels | `AcceptedHistory<Storage, Exec>` | `accept_step_async(field)` | `history<N>(mass)` |
+| Separate mass at each level | `AcceptedHistory<Storage, Exec, MassScalar>` | `accept_step_async(field, mass_values)` | `history<N>()` |
+
+Pass accessible rank-one views to `accept_step_async()`. Their value
+types must match the snapshot types. With separate masses,
+`mass_values` contains $M_i=\rho_i V_i$ for the same step as `field`.
+`size()` reports how many accepted layers are available. Request one
+layer for Backward Euler and two for BDF2.
+
+The returned history describes reusable buffers. Submit its consumers
+before accepting another step, which can overwrite a slot. Order the
+copies and consumers on the same execution instance, or synchronize
+before handing the data to another instance. The scalar solver uses the
+separate-mass form even when a particular run supplies constant density.
+
 ### `numerics/time` coefficients
 
 | Factory | History required | Weights |
@@ -93,16 +122,28 @@ With changing density, use independent density or mass snapshots, for example `D
 
 BDF2 has no automatic startup: use Backward Euler for the first step, then BDF2 once two accepted layers are available. Step selection, admissible step ratios, error control and acceptance are application decisions.
 
-A custom `numerics::time::Derivative<C, N>` requires floating-point `C` and `N > 0`. It contains `N+1` dimensional weights and requires **exactly `N` history layers**, checked at compile time. The operator converts weights to its computation `Real` and requires all to be finite with `w[0] > 0`. It does not verify order, stability or `sum(weights) == 0`; custom coefficients must preserve a constant integrated quantity. All supplied history masses/values must be valid even when a particular history weight is zero.
+A custom `numerics::time::Derivative<C, N>` requires floating-point `C`
+and `N > 0`. It contains `N+1` weights and requires exactly `N` history
+layers at compile time. Assembly with RHS and residual evaluation check
+that all weights are finite in the operator's `Real` and that
+`w[0] > 0`. They read every history layer, including those with zero
+weight. The caller chooses weights with the required accuracy and
+stability. See [NUMERICS-TIME.md](NUMERICS-TIME.md) for the formulas.
 
-## Assemble, solve and accept steps
+## 3. Assemble, solve and accept steps
 
-The following example starts from `phi = 2` with unit density and source density `1`, so the equation is `d(V*phi)/dt = V`. It demonstrates the complete history lifecycle. It assumes active MPI/Kokkos/Tpetra and a prepared host mesh `host`, its device view `m`, matching `comm` and execution instance `exec`. Run host setup/submission under the project's `mpi::guarded` error boundary.
+This example advances `phi = 2` initially, with unit density and a
+constant [volume source](TRANSPORT-SOURCE.md) of `1`. The equation is
+`d(V*phi)/dt = V`. It uses Backward Euler at startup and BDF2 afterwards.
+It assumes active MPI/Kokkos/Tpetra, a prepared host mesh `host`, its
+device view `m`, the matching communicator `comm` and execution
+instance `exec`.
 
 ```cpp
+#include <krona/transport/scalar/transient/accepted_history.hpp>
 #include <krona/transport/scalar/transient/operator.hpp>
 #include <krona/transport/scalar/assembly.hpp>
-#include <krona/transport/scalar/source/operator.hpp>
+#include <krona/transport/scalar/source.hpp>
 #include <krona/linalg/solver.hpp>
 
 using namespace krona;
@@ -120,32 +161,31 @@ ts::AssemblyStatus<Exec> status(exec);
 const auto mass = tt::CellMass{m.geometry.cell_volume}; // rho = 1; static volumes.
 
 Kokkos::View<StorageReal*, Space> q_new("candidate", owned);
-Kokkos::View<StorageReal*, Space> q_n("accepted/n", owned);
-Kokkos::View<StorageReal*, Space> q_nm1("accepted/n-1", owned);
 Kokkos::deep_copy(exec, q_new, StorageReal{2});
-Kokkos::deep_copy(exec, q_n, StorageReal{2});
-// q_nm1 is not used at startup; it receives q_n when the first step is accepted.
+tt::AcceptedHistory<StorageReal, Exec> accepted(owned, exec);
+accepted.accept_step_async(q_new);
 
 linalg::FaceAssemblyPlan<Exec> assembly(host, comm, exec);
 linalg::CsrMatrix<SolverReal, Exec> matrix(assembly.pattern());
 linalg::Vector<SolverReal, Exec> rhs(matrix.distribution()), x(matrix.distribution());
-linalg::Solver<decltype(matrix)> linear(matrix);
+linalg::SolverOptions linear_options;
+linear_options.preconditioner.type = "RELAXATION";
+linalg::Solver<decltype(matrix)> linear(matrix, linear_options);
 Real time = 0, previous_dt = 0;
 
 for (int step = 0; step < 10; ++step) {
-    const Real dt = Real{0.01}; // Replace with the chosen step size.
+    const Real dt = static_cast<Real>(0.01);
     const auto target = ts::make_system_view(matrix, rhs, assembly, exec);
     Kokkos::deep_copy(exec, target.values, SolverReal{0});
     Kokkos::deep_copy(exec, target.rhs, SolverReal{0});
     status.begin_async();
 
-    const auto accepted_n = tt::TimeLevel{mass, q_n};
-    if (step == 0)
+    if (accepted.size() == 1)
         temporal.add_system_async(target, status, nt::BackwardEuler{}.coefficients(dt),
-            mass, tt::time_history(accepted_n));
+            mass, accepted.history<1>(mass));
     else
         temporal.add_system_async(target, status, nt::Bdf2{}.coefficients(dt, previous_dt),
-            mass, tt::time_history(accepted_n, tt::TimeLevel{mass, q_nm1}));
+            mass, accepted.history<2>(mass));
     sources.add_async(target.rhs, status, ts::UniformSource<Real>{1});
     // Add any spatial contributions for this equation here.
     (void)status.check();
@@ -154,50 +194,50 @@ for (int step = 0; step < 10; ++step) {
 
     x.copy_from_component(q_new, exec);
     const auto result = linear.solve(rhs, x);
-    if (!result.converged) break; // No field publication or history rotation.
+    if (!result.converged) break;
     x.copy_to_component(q_new, exec);
 
-    // Accept the completed step. Copy older history before overwriting q_n.
-    Kokkos::deep_copy(exec, q_nm1, q_n);
-    Kokkos::deep_copy(exec, q_n, q_new);
-    exec.fence("accepted time layers ready");
+    accepted.accept_step_async(q_new);
     previous_dt = dt;
     time += dt;
 }
+exec.fence("accepted time layers ready");
 ```
 
-The operator itself is independent of `FaceAssemblyPlan`: this example uses the standard shared graph so spatial contributions can be added to the same system. A purely temporal equation can use a diagonal graph or custom diagonal storage instead.
+The time term uses only `target.entries.diagonal` from the system's entry map. This example builds the map with `FaceAssemblyPlan` so spatial operators can contribute to the same matrix. For a diagonal system, you can supply your own diagonal entry map.
 
-For changing mass, maintain/rotate its accepted snapshots alongside the scalar snapshots. Do not rotate history between outer iterations of the same step. If a step is rejected, retain the old layers and `previous_dt`; changing `dt` requires new weights and reassembly. Changing current mass also changes the temporal diagonal.
+Keep the accepted layers fixed through any outer iterations. Publish
+the scalar, mass and step size together when the step is accepted. A
+retry with a different `dt` requires new weights and reassembly.
+Changing the new-time mass also changes the temporal diagonal. The
+example retains `previous_dt` for the variable-step overload. The
+ready-made scalar solver currently uses a fixed `dt`.
 
 The example uses owned-only fields because this module reads no ghosts. Spatial reconstruction/residuals may require larger current-field storage, halo publication, gradients and boundary data. Those operations remain external. No boundary manager is needed by the temporal term itself.
 
-## Matrix-free temporal residual
+## 4. Matrix-free temporal residual
 
 Given a candidate `q_new` and **unchanged accepted input layers for that step**, evaluate the time residual before history rotation:
 
 ```cpp
-const Real dt = Real{0.01};
+const Real dt = static_cast<Real>(0.01);
 const auto derivative = nt::BackwardEuler{}.coefficients(dt);
-const auto history = tt::time_history(tt::TimeLevel{mass, q_n});
+const auto history = accepted.history<1>(mass);
 Kokkos::View<Real*, Space> residual("time residual", owned);
 Kokkos::deep_copy(exec, residual, Real{0});
 
 status.begin_async();
 temporal.add_residual_async(q_new, residual, status, derivative, mass, history);
-sources.add_async(residual, status, ts::UniformSource<Real>{1});
 (void)status.check();
 ```
 
-Without the separate source call this adds only `-d(M*phi)/dt`. For Backward Euler:
+For Backward Euler, the time contribution is
 
-$$
-r_i^{\mathrm{time}}=\frac{M_i^n\phi_i^n-M_i^{n+1}\phi_i^{n+1}}{\Delta t}.
-$$
+$$r_i^{\mathrm{time}}=\frac{M_i^n\phi_i^n-M_i^{n+1}\phi_i^{n+1}}{\Delta t}.$$
 
 Add diffusion, convection and source residuals into the same initialized output to assess the full equation. Use identical weights, mass snapshots and accepted history when comparing against `b - A*phi` from assembly. This path needs no matrix or algebra graph.
 
-## Assemble a correction equation
+## 5. Assemble a correction equation
 
 For `phi^(n+1) = phi_iterate + delta_phi`, the time term adds `w[0]*M^(n+1)` to the correction matrix diagonal. Its RHS contribution is the time residual at `phi_iterate`. With an initialized system and an open assembly batch, use:
 
@@ -206,9 +246,14 @@ temporal.add_system_async(target, status, derivative, mass, history, /*add_rhs=*
 temporal.add_residual_async(phi_iterate, target.rhs, status, derivative, mass, history);
 ```
 
-With `add_rhs=false`, the matrix pass uses only the leading weight and the new-time mass. The history type still matches the derivative, and its data are read by the residual pass. Omitting the flag assembles both the diagonal and the history term for a solve in the field itself.
+With `add_rhs=false`, the matrix pass validates and uses the leading
+weight and the new-time mass. The history type still needs the prescribed
+number of layers. The residual pass reads those layers and writes the
+time contribution into the correction RHS. With `add_rhs=true`, assembly
+adds both the diagonal and the accepted history term for a solve in the
+field itself.
 
-## Storage contracts and custom integration
+## 6. Storage contracts and custom integration
 
 `TransientOperator<Exec, Real>(owned, exec)` retains only the owned count and execution instance. `local_size()` returns that count; `execution_space_instance()` returns the instance. There is no plan or communicator attachment.
 
@@ -218,7 +263,7 @@ With `add_rhs=false`, the matrix pass uses only the leading weight and the new-t
 | Mass arrays | Accessible rank-one views with at least `owned` entries; current and historical returned masses must remain finite and strictly positive in `Real`. |
 | Residual output | Writable floating-point rank-one view with at least `owned` entries. Only the owned prefix is modified. |
 | `target.values` | Writable floating-point rank-one native coefficient slice, including strided BSR component slices. |
-| `target.rhs` | Writable floating-point rank-one view with **exactly** `owned` entries. |
+| `target.rhs` | Writable floating-point rank-one view with exactly `owned` entries when `add_system_async()` assembles the RHS. The matrix-only pass skips RHS access and validation. |
 | `target.entries.diagonal` | Accessible rank-one index view with **exactly** `owned` entries. Each entry must identify the true diagonal for that owned row, be in bounds and be distinct from other rows' entries. |
 
 Only `entries.diagonal` is used; owner/neighbour entry maps are unnecessary. The kernel checks entry bounds but does not establish uniqueness, row identity or matching cell ordering. Different rows writing the same diagonal position would race.
@@ -231,7 +276,7 @@ For another backend, construct `SystemView{values, rhs, entries}` directly; the 
 
 Coefficients are calculated in computation `Real`, then converted to the output scalar. The added temporal diagonal must remain positive/finite in coefficient storage. Nonfinite or unrepresentable contributions and accumulated targets are rejected through assembly diagnostics.
 
-## Ownership, errors and asynchrony
+## 7. Ownership, errors and asynchrony
 
 | Operation | Behaviour |
 | --- | --- |
@@ -242,10 +287,15 @@ Coefficients are calculated in computation `Real`, then converted to the output 
 | `add_system_async()`, `add_residual_async()` | Queue owned-cell kernels on the operator's instance; no allocation, fence, halo exchange, MPI, commit or history update. |
 | `AssemblyStatus::check()` | Copies the local flags to host, fences the execution instance and checks the flags. |
 | Matrix/vector `commit()` | Completes pending native access and closes its batch; no MPI collective. |
-| History copies with `deep_copy(exec, ...)` | May remain queued; order on the same instance or fence before other consumers. |
+| `AcceptedHistory::accept_step_async()` | Queues the owned snapshot copies and changes the latest slot on the host. Order consumers on the same instance or fence before use elsewhere. |
 
 Use one `begin_async()` → contributions → `check()` batch on the same execution instance. Each rank checks its own flags. An error detected by any rank aborts the MPI job through `mpi::require`. All ranks, including empty ranks, call the collective solve in the same order. Host validation catches incompatible views or invalid coefficient conversion. Kernel flags report invalid masses, nonfinite time-layer values, invalid diagonal positions and nonfinite or unrepresentable additions. Flags persist across contributions, and some entries may already have been updated when an error is detected. Call `check()` explicitly to validate a batch. The destructor only waits for pending work.
 
-`AssemblyStatus` owns a small device flag array and host mirror. The transient operator owns only two values: count and execution instance. History/mass providers retain their supplied members by value; managed views retain allocations, unmanaged views borrow. Neither form preserves old data against overwriting. `DensityVolumeMass` creates no mass array. Application code owns the field/history allocations and performs all snapshots, rotations and algebra transfers.
+`AssemblyStatus` owns a small device flag array and host mirror.
+`TimeLevel` and the mass providers store their supplied members by value.
+Managed views retain allocations and unmanaged views borrow them.
+Use `AcceptedHistory` or preserve your own snapshots to keep the data
+from each accepted step. The caller controls acceptance and field
+publication when using the low-level operator.
 
 Keep producers and consumers ordered on the operator's execution instance; synchronize other execution instances/external MPI before use. Reuse the operator across steps while the owned count and ordering stay compatible. Any mesh/history remapping, time-step acceptance, nonlinear iterations and field publication belong to the application.

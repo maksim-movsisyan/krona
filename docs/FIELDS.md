@@ -12,7 +12,19 @@
 
 The module does not depend on a mesh object. It does not perform MPI communication, halo exchanges, boundary-condition updates or automatic resizing after mesh changes.
 
-## Create fields, upload values and use a kernel
+## Contents
+
+- [1. Create fields, upload values and use a kernel](#1-create-fields-upload-values-and-use-a-kernel)
+- [2. Sizes and locations](#2-sizes-and-locations)
+- [3. Register and find fields](#3-register-and-find-fields)
+- [4. Kernel access and layout](#4-kernel-access-and-layout)
+- [5. Pack fields and components](#5-pack-fields-and-components)
+- [6. Transfer fields to and from flat DOFs](#6-transfer-fields-to-and-from-flat-dofs)
+- [7. Host buffers and transfers](#7-host-buffers-and-transfers)
+- [8. Asynchronous operations and completion](#8-asynchronous-operations-and-completion)
+- [9. Lifetime and standalone storage](#9-lifetime-and-standalone-storage)
+
+## 1. Create fields, upload values and use a kernel
 
 ```cpp
 #include <krona/fields/fields_manager.hpp>
@@ -69,7 +81,7 @@ The upload, fill and kernel use the **same execution-space instance**, so no fen
 
 Ghost values in this example are just local array entries. Updating them from other MPI ranks requires a separate halo exchange. Keep the application workflow inside `mpi::guarded` so escaping exceptions become fatal job errors.
 
-## Sizes and locations
+## 2. Sizes and locations
 
 `FieldSizes` contains local counts supplied by the caller. A manager stores a fixed copy and requires `own_cells <= cells`.
 
@@ -88,7 +100,7 @@ The intended `CellExtnd` ranges are `[0, own_cells)` for owned cells, `[own_cell
 
 Counts must be consistent with the caller's indexing. In particular, `cells + bfaces` must fit `size_t`; the current `CellExtnd` addition is not overflow-checked.
 
-## Register and find fields
+## 3. Register and find fields
 
 Creation supports a location-derived size or an explicit count:
 
@@ -120,7 +132,7 @@ Lookup uses the exact scalar type, component count and layout used at registrati
 
 `byte_size()` reports allocated value bytes, including any layout padding, and excludes registry/metadata overhead. The manager has no remove or resize operation; create new storage when entity counts change.
 
-## Kernel access and layout
+## 4. Kernel access and layout
 
 `FieldView::size()` counts entities, not scalar values. A scalar uses a rank-one Kokkos view; a multicomponent field uses a rank-two view with a static second extent. Entity and component indices must be in range.
 
@@ -144,7 +156,7 @@ Pass the chosen layout consistently to creation and typed lookup/copy/fill metho
 
 ### Read-only values
 
-`const` on the descriptor does not make values read-only: the `const auto density` in the example is writable inside the kernel. Constness of `T` controls value access.
+`const` on the descriptor does not make values read-only: the `const auto density` in the example above is writable inside the kernel. Constness of `T` controls value access.
 
 ```cpp
 const auto read_only = density.as_const();
@@ -153,7 +165,7 @@ const auto also_read_only = std::as_const(fields).get_field_view<Real>("density"
 
 Include `<utility>` for `std::as_const`. These views share the original allocation; neither copies values. Mutable-to-const view conversion is supported, but const-to-mutable conversion is not. Use the registered, non-const scalar type as the lookup template argument, including when looking up through a const manager.
 
-## Pack fields and components
+## 5. Pack fields and components
 
 Include `<krona/fields/pack.hpp>`. `pack(...)` accepts one or more field views, rank-one Kokkos views or existing packs. A multicomponent field contributes all its components in their original order. Arguments are appended from left to right.
 
@@ -234,7 +246,7 @@ Use `pack(...)` to compute the common length from the input views. If you constr
 - Complete producers before consuming values, or enqueue dependent work on the same execution-space instance. Packing itself does not wait for initialization or uploads.
 - Keep all original allocations alive and at stable addresses until every user finishes. Passing an owning Kokkos view into `pack` does not transfer or retain ownership. Packed components may alias; the caller must avoid conflicting writes.
 
-## Transfer fields to and from flat DOFs
+## 6. Transfer fields to and from flat DOFs
 
 Include `<krona/fields/transfer.hpp>`. These helpers work with rank-one Kokkos views; no linear-algebra backend is required.
 
@@ -254,7 +266,7 @@ Each asynchronous operation submits one kernel and performs no buffer allocation
 
 If the DOF view comes from an object with its own access-batch protocol, a fields-level fence does not reset that object's state. Follow its commit contract; the linalg transfer adapters do this for their blocking forms.
 
-## Host buffers and transfers
+## 7. Host buffers and transfers
 
 `create_host_buffer<T, N, Layout>(name)` allocates an independent host Kokkos buffer with the matching shape and layout. Values are uninitialized; no field values are copied. The buffer is independent even when the field itself resides in `HostSpace`.
 
@@ -270,7 +282,7 @@ Kokkos::deep_copy(fields.execution_space(), reusable, density.kokkos_view());
 fields.fence(); // Safe to read reusable now.
 ```
 
-## Asynchronous operations and completion
+## 8. Asynchronous operations and completion
 
 The manager's optional `Exec exec = {}` selects the instance used for queued work. **Field creation with zero initialization, fills and transfers do not provide a general completion guarantee on return.** This differs from mesh storage constructors that fence their uploads. For fields, use `fields.fence()` when completed values are required on the host or before releasing buffers.
 
@@ -295,7 +307,7 @@ These are completion contracts, not promises that a call never blocks the CPU. A
 
 Dependent fills, copies and kernels submitted to the **same instance** can run in order without intermediate fences. Use `fields.execution_space()` for their execution policies, or pass the same `exec` when constructing the manager. Work on another instance needs explicit producer completion before consuming these arrays; the manager does not track other instances.
 
-## Lifetime and standalone storage
+## 9. Lifetime and standalone storage
 
 Views, component subviews and descriptors returned by `kokkos_view()` do not own the field allocation. Keep the owning manager/storage alive until every kernel, copy and external user has finished. Manager and storage objects cannot be copied or moved. Take views from stable owners; copying a view does not extend the allocation's lifetime.
 

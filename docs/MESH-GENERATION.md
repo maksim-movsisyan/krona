@@ -93,7 +93,9 @@ The only top-level sections are `[mesh]`, `[[blocks]]`, and `[[boundaries]]`. Un
 | `scale` | Multiplier applied to every coordinate: `p = scale × p_input`. Must be finite and strictly positive | Optional; `1.0` |
 | `vertices` | Nonempty array of points `[x, y, z]`. Coordinates must be numeric and finite before and after scaling | Required |
 
-A vertex index is its position in `mesh.vertices`, **starting at 0**. Every block and boundary patch refers to this shared list. For example, `scale = 0.001` converts coordinates specified in millimetres to metres.
+A vertex index is its position in `mesh.vertices`, **starting at 0**. Every block and boundary patch refers to this shared list. 
+
+`scale = 0.001` converts coordinates specified in millimetres to metres.
 
 ### `[[blocks]]`: one volume block
 
@@ -126,7 +128,7 @@ Boundary patches are optional. **All unlisted outer macro faces are collected in
 
 - If all outer faces are assigned explicitly, no automatic patch is created and no warning is printed.
 - If `boundaries` is omitted entirely, the automatic patch contains the whole outer boundary.
-- Internal block interfaces are excluded.
+- **Internal block interfaces are excluded.**
 - If `patch_automatic` is already an explicit patch name, the generator uses the first unused name from `patch_automatic_1`, `patch_automatic_2`, and so on. Explicit patches are kept separate.
 - Rank 0 of the supplied communicator prints one warning with the number of added macro faces, boundary quads, and the chosen patch name. Other ranks print no such warning.
 
@@ -286,7 +288,7 @@ faces = [
 ]
 ```
 
-The shared face `[1, 2, 6, 5]` **is omitted** from `boundaries`. Cell counts **along the face** and node positions must agree. The cell count perpendicular to the face may differ.
+The shared face `[1, 2, 6, 5]` **is omitted** from `boundaries`. Cell counts along the face and node positions **must agree**. The cell count perpendicular to the face may differ.
 
 ### Rotated local axes
 

@@ -1,0 +1,130 @@
+# Steady compressible flow solver
+
+`krona::solvers::flow::Solver` solves the five steady compressible equations on a static, partitioned 3D mesh. It runs Euler with inviscid fluxes by default. Set `Options::viscous_enabled` to include laminar viscous stress, viscous work, and heat conduction. Both modes use local pseudo-time stepping to reach a steady solution.
+
+Include `<krona/solvers/flow/solver.hpp>` and link `krona::solver_flow` in a build with Trilinos enabled. For command-line usage, TOML, and example cases, see [FLOW-STEADY.md](FLOW-STEADY.md).
+
+## Contents
+
+- [1. Ownership and inputs](#1-ownership-and-inputs)
+- [2. Models and options](#2-models-and-options)
+- [3. Set up and solve](#3-set-up-and-solve)
+- [4. One pseudo-time iteration](#4-one-pseudo-time-iteration)
+- [5. Convergence, diagnostics, and output state](#5-convergence-diagnostics-and-output-state)
+
+## 1. Ownership and inputs
+
+The solver owns the block sparsity pattern, the BSR matrix with $5\times5$ blocks, the linear solver, the RHS and increment, the residual workspace, the halo exchanges, and any limiter factors. The caller allocates the state and gradient fields and gives the solver writable packs of their components. `fields::pack()` can combine separate allocations in the same memory space. Keep those allocations disjoint and keep them, the mesh storage, and the partition communicator alive for the life of the solver.
+
+| Pack | Component order | Type and extent |
+| --- | --- | --- |
+| `ConservativePack` | `rho, rho*u, rho*v, rho*w, rho*E` | `Real`, exactly the owned cells. `E` is specific total energy. |
+| `PrimitivePack` | `p, u, v, w, T` | `Storage`, owned cells followed by MPI ghosts. Append physical-face slots when gradients are needed. |
+| `GradientPack` | For each primitive component, its Cartesian derivatives in `x, y, z` order. The index is `3*component + axis`. | `Storage`, owned and ghost cells. Supply the pack when `options.needs_gradients()` is true. |
+
+`Real` controls state and flux arithmetic. `Storage` defaults to `StorageReal`. The residual workspace uses `AccumulationReal`, and the native matrix, RHS, and linear increment use `SolverReal`.
+
+Use the host partition, its matching device mesh view, device `CellFaces` connectivity, and the mesh halo plan. When `options.needs_gradients()` is true, size the primitive fields using `boundary.required_field_size()` and prepare the auxiliary metrics selected by `numerics::gradient::requirements(options.gradient)`. Viscous runs and inviscid runs with higher-order reconstruction both need gradients. Pass `std::nullopt` for gradients in first-order inviscid runs.
+
+Finalize a [physical boundary manager](BOUNDARY-PHYSICAL.md) for the same mesh, equation of state, and execution-space instance. Use matching halo tags on neighbouring ranks and distinct tags for exchanges that can run concurrently.
+
+## 2. Models and options
+
+Use a device-copyable calorically perfect EOS, such as `thermodynamics::IdealGas<Real>`. The solver uses checked acoustic conversions from `(p,T)` and `(rho,e)`, derivatives in `(rho,e)`, and constant `cv()`. Here `e` is specific internal energy. The boundary model must use the same thermodynamic parameters.
+
+Pass a device-copyable molecular property model. In viscous mode its `evaluate<Real>(state)` supplies dynamic viscosity and thermal conductivity. For example, combine a constant or Sutherland viscosity with constant conductivity or a constant Prandtl number. Set bulk viscosity separately with `Options::bulk_viscosity`. See the [property models](TRANSPORT-PROPERTIES.md).
+
+| Option | Effect |
+| --- | --- |
+| `flux` | Selects HLLC, HLL, or Rusanov for the Euler residual. |
+| `reconstruction` | Selects first order, linear, MUSCL kappa, or TVD. Higher-order profiles can use the Barth–Jespersen cell limiter. TVD also has its own slope-ratio limiter. |
+| `gradient` | Sets the cell gradient method and its geometry requirements. |
+| `pseudo_time` | Sets the CFL, update relaxation, residual tolerances, and maximum number of updates. |
+| `linear` | Sets the [linear solver](LINALG.md), preconditioner, and stopping controls for the correction equation. |
+
+## 3. Set up and solve
+
+This example uses a viscous ideal gas with constant transport coefficients. It assumes a prepared mesh, finalized boundary manager configured with the same gas, and writable fields sized as above. `Exec` is the execution space of `exec` and `Real` is the chosen arithmetic type.
+
+```cpp
+#include <krona/solvers/flow/solver.hpp>
+#include <krona/transport/properties/properties.hpp>
+
+namespace fs = krona::solvers::flow;
+namespace ph = krona::boundary::physical;
+namespace tp = krona::transport::properties;
+
+// In the caller's setup code
+const krona::thermodynamics::IdealGas<Real> gas{};
+gas.validate();
+auto properties = tp::TransportProperties{
+    tp::ConstantViscosity{static_cast<Real>(1.8e-5)},
+    tp::ConstantConductivity{static_cast<Real>(0.025)}};
+
+fs::Options options;
+options.viscous_enabled = true;
+options.linear.preconditioner.type = "RELAXATION";
+
+using Solver = fs::Solver<Exec, Real, decltype(properties)>;
+const auto conserved = krona::fields::pack(density.view(), momentum.view(), energy.view());
+const auto primitives = krona::fields::pack(pressure.view(), velocity.view(), temperature.view());
+const std::optional<Solver::GradientPack> gradients{
+    krona::fields::pack(grad_pressure.view(), grad_velocity.view(), grad_temperature.view())};
+
+Solver solver(host, mesh, connectivity, geometry, halo_plan,
+              conserved, primitives, gradients, gas, properties, options, comm, exec);
+solver.initialize(KOKKOS_LAMBDA(Real, Real, Real) {
+    return ph::Primitive<Real, true>{Real{100000}, {Real{0}, Real{0}, Real{0}}, Real{300}};
+});
+const auto result = solver.solve_steady(boundary);
+```
+
+`initialize()` samples the primitive state at each owned cell centre and fills both state packs. If the caller supplies the initial fields directly, initialize both representations from the same state before solving. Call initialization and solve methods in the same order on all ranks. Use the same execution instance for dependent work or finish external producers before the solver reads their fields.
+
+## 4. One pseudo-time iteration
+
+1. **Prepare face data.** Exchange primitive ghosts. If gradients are needed, fill the physical-face samples and compute the owned gradients. In viscous mode, use that first gradient to correct the boundary samples and recompute the gradient once. Compute any cell limiter factors and exchange the gradients and active factors before assembling interface fluxes. The viscous operator uses the unlimited gradients.
+2. **Assemble the spatial residual.** The residual $R$ is the negative sum of the area-integrated outward fluxes on each owned cell. The Euler operator uses the selected flux and reconstruction. On physical faces every higher-order scheme uses a linear interior trace, with cell limiting if enabled. The boundary manager supplies the exterior state. The viscous operator adds its contribution when enabled.
+3. **Assemble the compact Jacobian.** Differentiate the outward flux sum with an approximate stencil. The Euler inner blocks use cell-centred frozen Rusanov even when the residual uses another flux. The finite-difference Euler boundary blocks hold the reconstruction increment fixed. The viscous operator adds its compact blocks with frozen transport coefficients and uses the default wall linearization policy.
+4. **Solve for and apply the correction.** Add the pseudo-time diagonal, solve from a zero increment, and apply the relaxed conservative update. Recover the owned primitive variables from the updated conservative state.
+
+The physical-face slots supply samples for gradients and the limiter. The flux operators evaluate physical boundary conditions through the boundary manager. Boundary profiles use physical time zero throughout the steady solve.
+
+For cell volume $V_i$ and pseudo-step $\Delta\tau_i$, the linear system is
+
+$$
+(J + D)\,\delta U = R,
+\qquad D_i = \frac{V_i}{\Delta\tau_i} I_5,
+\qquad U_i^{k+1} = U_i^k + \omega\,\delta U_i.
+$$
+
+Here $\omega$ is the configured relaxation. The residual is integrated over the cell, so the diagonal uses $V_i/\Delta\tau_i$. The implementation computes this ratio directly as $\sum_{f\in i} A_f a_{if}/\mathrm{CFL}$. Here $A_f$ is the face area and $a_{if}$ includes the cell-centred acoustic scale $|\mathbf u_i\cdot\mathbf n_f|+c_i$. In viscous mode it also includes $2\nu_i/h_f$, where $h_f$ is the centre separation projected onto the face normal, or the centre-to-face normal distance at a physical boundary. The diffusivity estimate is
+
+$$
+\nu_i = \max\left(
+  \frac{4\mu_i/3+\zeta_i}{\rho_i},
+  \frac{\lambda_i}{\rho_i c_v}
+\right).
+$$
+
+## 5. Convergence, diagnostics, and output state
+
+`iterate(boundary)` always performs one update. Its residual report belongs to the input state. The owned conservative and primitive fields hold the updated state on return. Prepared gradients, primitive ghosts, and boundary slots correspond to the input iterate.
+
+`solve_steady(boundary)` evaluates the residual before deciding whether to update. It stops when the combined residual norm satisfies
+
+$$
+\lVert R_k\rVert_2 \le
+\max(\mathrm{absolute\ tolerance},
+     \mathrm{relative\ tolerance}\,\lVert R_0\rVert_2)
+$$
+
+or when the update limit is reached. Its final evaluation skips the Jacobian and linear solve. `SolveResult` reports the convergence flag, the number of updates, and the initial and final norms. Reaching the update limit returns the latest state with `converged == false` if the tolerance was unmet. Linear nonconvergence, invalid assembly data, and nonphysical state updates abort the MPI job. Prepared fields and gradients at the final evaluation describe the returned state.
+
+The five reported equation norms are global Euclidean norms of the stored linear RHS entries, in conservative component order. They are computed after conversion to `SolverReal`, with sums of squares accumulated in double precision and reduced across MPI ranks. The combined norm is the Euclidean norm over all five components. It uses the raw integrated residuals in the chosen units. The same norm is passed to the zero-guess linear solve.
+
+The overload `solve_steady(boundary, observe)` calls the host callback on every rank with the zero-based evaluation index and an `IterationResult`. Use the callback for diagnostics. Keep any collective calls in the callback matched across ranks. For evaluations that update the state, the callback runs after the update, and its residual still describes the input iterate. The final report has an empty `linear_iterations` value. Euler reconstruction and Riemann fallback counters are local to each rank.
+
+Enable `Options::measure_iteration_time` for per-rank phase timings in seconds. They cover field preparation, residual, Jacobian, linear solve, and state update. Total time excludes the callback. The app reduces each duration by maximum across ranks and prints milliseconds.
+
+See [the Euler operator](TRANSPORT-EULER.md) and [the viscous operator](TRANSPORT-VISCOUS.md) for their residual and linearization contracts.

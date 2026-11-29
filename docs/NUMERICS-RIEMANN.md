@@ -9,7 +9,18 @@ namespace ri = krona::numerics::riemann;
 
 `flux.hpp` includes the solvers and thermodynamic adapters. Individual headers are `types.hpp`, `eos.hpp`, `hll.hpp`, `hllc.hpp`, and `roe.hpp`.
 
-## States, orientation and units
+## Contents
+
+- [1. States, orientation and units](#1-states-orientation-and-units)
+- [2. Available solvers](#2-available-solvers)
+- [3. Thermodynamic adapters](#3-thermodynamic-adapters)
+- [4. One-face example](#4-one-face-example)
+- [5. Results and failures](#5-results-and-failures)
+- [6. Kernel use and runtime selection](#6-kernel-use-and-runtime-selection)
+- [7. Ownership and asynchrony](#7-ownership-and-asynchrony)
+- [8. State and physical flux Jacobians](#8-state-and-physical-flux-jacobians)
+
+## 1. States, orientation and units
 
 `State<R>` contains:
 
@@ -37,15 +48,11 @@ For a wave propagating at a signed speed `S`, `wave_flux(U_right - U_left, S)` c
 
 For identical states, the numerical flux agrees with `physical_flux(state, normal)`:
 
-$$
-F_n=\left(\rho u_n,\ \rho u_n\mathbf u+p\mathbf n,
-\ (\rho E+p)u_n\right),\qquad
-E=e+\tfrac12|\mathbf u|^2.
-$$
+$$F_n=\left(\rho u_n,\ \rho u_n\mathbf u+p\mathbf n, \ (\rho E+p)u_n\right),\qquad E=e+\tfrac12\vert{}\mathbf u\vert{}^2.$$
 
 `conservative()` and `physical_flux()` are direct algebraic helpers; they do not validate inputs.
 
-## Available solvers
+## 2. Available solvers
 
 | Solver | Behaviour / model restrictions |
 |---|---|
@@ -58,10 +65,7 @@ $$
 
 HLL/HLLC default to `DavisSpeeds`:
 
-$$
-S_L=\min(u_{n,L}-a_L,u_{n,R}-a_R),\qquad
-S_R=\max(u_{n,L}+a_L,u_{n,R}+a_R).
-$$
+$$S_L=\min(u_{n,L}-a_L,u_{n,R}-a_R),\qquad S_R=\max(u_{n,L}+a_L,u_{n,R}+a_R).$$
 
 Roe enables acoustic entropy smoothing and HLL fallback by default. HLLC enables HLL fallback by default. To disable fallback:
 
@@ -72,7 +76,7 @@ auto strict_roe = ri::Roe{1.4, true, false}; // gamma, entropy_fix, fallback.
 
 Fallback handles selected intermediate-fan/flux failures. Invalid input states/normals, invalid HLL/HLLC outer-wave bounds, and Roe model incompatibility are rejected directly. Roe's fallback uses HLL with Davis speeds; HLLC's uses its configured speed policy. A fallback attempt can itself fail.
 
-## Thermodynamic adapters
+## 3. Thermodynamic adapters
 
 The solver state omits temperature and entropy. Prepare it from an EOS or reuse an already evaluated thermodynamic state:
 
@@ -87,7 +91,7 @@ The supplied `thermodynamics::IdealGas` also has specialized `from_pT` and `from
 
 Generic EOS adapters preserve the EOS's own domain/error policy: it may abort on an inadmissible state before a solver can return a status. `from_thermodynamics()` performs conversions, not validation. Keep energy references consistent between the EOS and conservative energy. Negative specific internal energy from a shifted reference is not generally rejected by the state checks, but is incompatible with the supplied Roe solver's energy relation.
 
-## One-face example
+## 4. One-face example
 
 ```cpp
 krona::thermodynamics::IdealGas<double> gas;
@@ -116,7 +120,7 @@ Area is applied exactly once. `max_signal_speed` is never area-weighted. When fo
 
 For higher order, reconstruct left/right states before EOS preparation. At physical boundaries, supply the appropriate interior/exterior inviscid states from the boundary algorithm; the solver does not interpret patches or `CellExtnd` slots.
 
-## Results and failures
+## 5. Results and failures
 
 `Result<R>` contains `flux`, `max_signal_speed`, and `status`. Always inspect `valid()` before consuming a flux. `used_fallback()` identifies an accepted HLL replacement.
 
@@ -132,7 +136,7 @@ For higher order, reconstruct left/right states before EOS preparation. At physi
 
 Failure results returned by the supplied solvers/helpers contain NaNs. `valid()` checks status only; it does not validate a manually constructed result. Invalid solver inputs return statuses instead of throwing.
 
-## Kernel use and runtime selection
+## 6. Kernel use and runtime selection
 
 Assume current, accessible arrays `left_states`, `right_states` of `State<R>`, `normals` of `Vector<R>`, and positive `areas`, each covering `count` faces. The application owns them. Prepare states, reconstruction ghosts and boundary data before this stage.
 
@@ -171,13 +175,13 @@ Here runtime selection happens once on the host; each kernel uses a concrete sol
 
 `Hll<Speeds>` and `Hllc<Speeds>` accept a custom device-copyable speed policy with `const operator()(State<R>, State<R>, Vector<R>) -> WaveSpeeds<R>`. Supply finite ordered bounds `left < right` that are physically appropriate; the interface checks finiteness/order, not whether the bounds enclose the true fan. A custom solver can use the same `const operator()(left,right,normal) -> Result<R>` contract and work with `integrated_flux()`.
 
-## Ownership and asynchrony
+## 7. Ownership and asynchrony
 
 Built-in states, results and solver policies contain scalar values or small value-owned policies. They retain no field pointers and allocate no arrays. All flux calculations and state adapters execute inline in the caller's host/device context: no independent kernel launch, fence, MPI exchange or mesh traversal. A custom EOS/policy may introduce its own storage or failure behaviour.
 
 The enclosing Kokkos launch can be asynchronous. Keep its captured buffers valid until completion; order producers/consumers on the same execution instance or establish completion explicitly across instances, host access and external MPI. The example fences before reading statuses on the host. This module does not exchange ghosts or synchronize ranks.
 
-## State and physical flux Jacobians
+## 8. State and physical flux Jacobians
 
 `krona/numerics/riemann/state_jacobians.hpp` provides the physical flux Jacobian. The state transformations in `krona/flow/state_jacobian.hpp` take a `flow::InternalEnergyState<R>` containing density, velocity and specific internal energy. Both headers work with conservative variables \(U\) and primitive variables \(W\), ordered as
 
