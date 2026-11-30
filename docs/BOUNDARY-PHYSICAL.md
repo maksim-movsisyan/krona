@@ -132,6 +132,7 @@ Let `n` be the outward unit normal, `h = (x_f - x_P)·n > 0`, and `delta` a supp
 | `PressureOutlet<Real>{pressure, backflow}` | Prescribed-pressure closure; compressible flow requires characteristics. Reverse flow uses explicit backflow data. |
 | `SupersonicInlet<Real>{pressure, temperature, velocity, mach, direction}` | Compressible prescribed state. `mach == 0` uses velocity; positive Mach uses `mach * sound_speed * direction`. Resulting normal inflow must be strictly supersonic. |
 | `SupersonicOutlet` | Compressible extrapolation; requires outward normal speed at least equal to sound speed. |
+| `FarField<Real>{pressure, temperature, velocity, mach, direction}` | Ambient static state for a compressible external boundary. Supply Cartesian velocity or positive Mach and direction. The ambient direction can be tangent to the boundary. |
 
 Wall velocity is a physical velocity, not a normalized direction. Constant inlet/backflow directions are normalized when assigned to a manager; profile directions are normalized after sampling. Numeric conditions evaluated directly outside a manager require caller-normalized directions. All direction vectors must be finite and nonzero where required.
 
@@ -144,6 +145,8 @@ For no-slip walls, face pressure extrapolates with its correction. Wall thermal 
 The total inlet combines compatibility with reservoir entropy and total enthalpy. Supersonic interior inflow and incompatible reservoir data are rejected. `allow_choking` permits the sonic fallback when the requested compatibility has no solution on the subsonic inlet branch; it defaults to false.
 
 A compressible pressure outlet extrapolates an already supersonic outward interior state. Otherwise it uses the characteristic closure. With `PerfectGasCharacteristics`, a target pressure that would produce a supersonic boundary state is replaced by a compatible sonic state; both its speed and pressure are determined by that limit. Interior reverse flow, or a closure that reverses flow, invokes backflow handling.
+
+For an ideal-gas far field, `PerfectGasCharacteristics` uses the interior normal Mach number to select the regime. With supersonic outflow it returns the interior state, and with supersonic inflow it returns the ambient state. In the subsonic branch it combines the outgoing invariant `u_n + 2*a/(gamma - 1)` from the interior and the incoming invariant `u_n - 2*a/(gamma - 1)` from the ambient state. Entropy and tangential velocity follow the sign of the resulting normal velocity. The ambient pressure specifies the incoming data; the face pressure is recovered from the combined state. The local normal closure can reflect oblique waves.
 
 | Backflow mode | Data and action |
 | --- | --- |
@@ -167,6 +170,8 @@ Factories return `Profiled<NumericCondition, Sampler>` objects. List each distin
 | `total_conditions_inlet<Real>(p0, T0, direction, allow_choking = false)` | Total pressure, temperature and direction; the policy flag is a bool. |
 | `supersonic_inlet<Real>(pressure, temperature, velocity)` | Static pressure, temperature and explicit velocity. |
 | `supersonic_mach_inlet<Real>(pressure, temperature, mach, direction)` | Static pressure, temperature, Mach and direction. |
+| `far_field<Real>(pressure, temperature, velocity)` | Ambient static pressure, temperature and Cartesian velocity. |
+| `far_field_mach<Real>(pressure, temperature, mach, direction)` | Ambient static pressure, temperature, Mach and direction. |
 | `pressure_outlet<Real>(pressure, backflow = {})` | Pressure and optional profiled backflow data. |
 | `total_backflow<Real>(reservoir)` | Reservoir returned by `total_conditions_inlet()`, or an ordinary numeric reservoir. |
 | `directional_backflow<Real>(direction, temperature = {})` | Incompressible backflow direction and thermal temperature. |
@@ -382,17 +387,17 @@ velocity = [0.0, 0.0, 0.0]
 type = "SYMMETRY"
 ```
 
-For numeric conditions, construct `Manager(layout, model, config)` or call `configure(config)`, then `finalize()`. Supported type names match the condition table: `SYMMETRY`, `SLIP_WALL`, `ADIABATIC_WALL`, `ISOTHERMAL_WALL`, `HEAT_FLUX_WALL`, `VELOCITY_INLET`, `TOTAL_CONDITIONS_INLET`, `PRESSURE_OUTLET`, `SUPERSONIC_INLET`, `SUPERSONIC_OUTLET`.
+For numeric conditions, construct `Manager(layout, model, config)` or call `configure(config)`, then `finalize()`. Supported type names match the condition table: `SYMMETRY`, `SLIP_WALL`, `ADIABATIC_WALL`, `ISOTHERMAL_WALL`, `HEAT_FLUX_WALL`, `VELOCITY_INLET`, `TOTAL_CONDITIONS_INLET`, `PRESSURE_OUTLET`, `SUPERSONIC_INLET`, `SUPERSONIC_OUTLET`, `FAR_FIELD`.
 
-Canonical parameters are `pressure`, `temperature`, `velocity`, `flux`, `total_pressure`, `total_temperature`, `mach`, `direction`, `allow_choking`. Supersonic TOML accepts velocity **or** positive Mach with direction. A pressure outlet's nested `backflow` table uses type `REJECT`, `TOTAL_CONDITIONS_INLET`, or `DIRECTION_TEMPERATURE` and the corresponding parameters above.
+Canonical parameters are `pressure`, `temperature`, `velocity`, `flux`, `total_pressure`, `total_temperature`, `mach`, `direction`, `allow_choking`. The supersonic inlet and far field accept velocity **or** positive Mach with direction. Use an explicit zero velocity for a quiescent ambient state. A pressure outlet's nested `backflow` table uses type `REJECT`, `TOTAL_CONDITIONS_INLET`, or `DIRECTION_TEMPERATURE` and the corresponding parameters above.
 
 Legacy aliases remain accepted: `WALL_ADIABATIC`, `WALL_ISOTHERMAL`, `OUTLET_BACK_PRESSURE`, `INLET_TOTAL_TP`, `INLET_SUPERSONIC`, `OUTLET_SUPERSONIC`; parameter aliases `T_wall`, `p_back`, `p`, `T`, `p0`, `T0`, `M` retain their original condition-specific meanings. Do not supply a parameter and its alias together.
 
-Unknown condition keys/types are rejected. Import metadata (`family`, `source_type`, `global_face_count`) and other scalar tables are accepted, but `scalar.temperature` conflicts with the physical temperature channel and is rejected. `FARFIELD` and `USER_DEFINED` are not implemented parser types.
+Unknown condition keys and types are rejected. Import metadata (`family`, `source_type`, `global_face_count`) and other scalar tables are accepted. `scalar.temperature` conflicts with the physical temperature channel and is rejected.
 
 ### Tabulated parameters
 
-Each numeric scalar parameter and each component of `velocity` or `direction` accepts a number or a CSV path. The same rule applies to nested backflow parameters. `allow_choking` remains a boolean. For a Mach-based inlet, every sampled Mach number must be positive.
+Each numeric scalar parameter and each component of `velocity` or `direction` accepts a number or a CSV path. The same rule applies to nested backflow parameters. `allow_choking` remains a boolean. When using Mach and direction, every sampled Mach number must be positive.
 
 ```toml
 [[boundary_condition]]
@@ -415,6 +420,24 @@ boundary.finalize();
 ```
 
 Pass the host mesh used to build the layout. The manager owns the sampled buffers. Complete prior boundary kernels before rebinding conditions. `configure_tabulated()` also accepts numeric conditions, and `set()` supports custom C++ providers.
+
+### Compressible external flow
+
+```toml
+[[boundary_condition]]
+patch_id = 4
+name = "up"
+type = "FAR_FIELD"
+pressure = 5585.0
+temperature = 107.14285714
+mach = 3.0
+direction = [1.0, 0.0, 0.0]
+```
+
+The C++ factories are `far_field(pressure, temperature, velocity)` and
+`far_field_mach(pressure, temperature, mach, direction)`. The viscous operator
+uses zero normal derivatives of velocity and temperature on this artificial
+boundary. It retains the tangential gradients.
 
 ### Compressible flow: pressure outlet with reservoir backflow
 

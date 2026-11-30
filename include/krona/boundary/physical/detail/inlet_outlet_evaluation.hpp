@@ -176,4 +176,18 @@ evaluate_numeric(SupersonicOutlet, const FaceContext<Real>& c, Primitive<Real, M
     return Evaluation{inside, inside};
 }
 
+/// @brief Builds the physical and inviscid exterior trace using the model's far-field closure.
+template<class Real, class Model, class Law, class Correction, class Errors>
+KOKKOS_INLINE_FUNCTION auto evaluate_numeric(FarField<Real> specified, const FaceContext<Real>& c,
+                                             Primitive<Real, Model::thermal> inside, const Model& model,
+                                             const Law&, const Correction&, const Errors& errors) {
+    if constexpr (has_far_field<Real, Model>) {
+        const auto face = model.characteristics.far_field(model.eos, c, inside, specified, errors);
+        return Evaluation{face, face};
+    } else {
+        errors.fail(Error::Unsupported, "Physical boundary: far field requires a compatible compressible characteristic model");
+        return Evaluation{inside, inside};
+    }
+}
+
 } // namespace krona::boundary::physical::detail

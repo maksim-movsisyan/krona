@@ -76,8 +76,8 @@ struct TabulatedBackflow {
     }
 };
 
-template<class Real, class Space>
-using TabulatedSupersonic = SupersonicParameters<Real, TabulatedScalar<Real, Space>, TabulatedScalar<Real, Space>,
+template<class Real, class Space, template<class> class Condition>
+using TabulatedStaticFlow = StaticFlowParameters<Real, Condition, TabulatedScalar<Real, Space>, TabulatedScalar<Real, Space>,
     TabulatedVector<Real, Space>, TabulatedScalar<Real, Space>, TabulatedVector<Real, Space>>;
 
 /// @brief Resolves each configured parameter to a constant or a sampled local array.
@@ -134,10 +134,11 @@ public:
     }
 
     [[nodiscard]] auto bind(const SupersonicInlet<double>& inlet) {
-        return profiled<SupersonicInlet<Real>>(TabulatedSupersonic<Real, Space>{
-            scalar(P::Pressure, inlet.pressure), scalar(P::Temperature, inlet.temperature),
-            vector(P::Velocity, inlet.velocity), scalar(P::Mach, inlet.mach),
-            vector(P::Direction, inlet.direction)});
+        return bind_static_flow(inlet);
+    }
+
+    [[nodiscard]] auto bind(const FarField<double>& ambient) {
+        return bind_static_flow(ambient);
     }
 
     [[nodiscard]] auto bind(const PressureOutlet<double>& outlet) {
@@ -152,6 +153,14 @@ public:
 
 private:
     using P = ProfileParameter;
+
+    template<template<class> class Condition>
+    [[nodiscard]] auto bind_static_flow(const Condition<double>& condition) {
+        return profiled<Condition<Real>>(TabulatedStaticFlow<Real, Space, Condition>{
+            scalar(P::Pressure, condition.pressure), scalar(P::Temperature, condition.temperature),
+            vector(P::Velocity, condition.velocity), scalar(P::Mach, condition.mach),
+            vector(P::Direction, condition.direction)});
+    }
 
     // Resolve one parameter by its meaning and vector component. Unmatched entries use the numeric value.
     [[nodiscard]] TabulatedScalar<Real, Space> scalar(ProfileParameter parameter, double constant,

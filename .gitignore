@@ -4,8 +4,11 @@ build/
 # Mesh inputfiles
 /mesh/
 
-# Output directorie
+# Output directory
 /out/
+
+# Temporary directory
+/temp/
 
 # Help bash scripts
 /build.sh
@@ -18,3 +21,8 @@ build/
 .idea/
 *.swp
 compile_commands.json
+
+# Variable environment
+venv/
+.venv/
+env/

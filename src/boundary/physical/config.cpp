@@ -71,6 +71,26 @@ private:
                 reader_.boolean(table, "allow_choking", false)};
     }
 
+    template<class Condition>
+    Condition static_flow(const toml::table& table, std::string_view name) {
+        keys(table, {"type", "pressure", "p", "temperature", "T", "velocity", "mach", "M", "direction"});
+        Condition result;
+        result.pressure = scalar(table, reader_.alias(table, "pressure", "p"), Parameter::Pressure);
+        result.temperature = scalar(table, reader_.alias(table, "temperature", "T"), Parameter::Temperature);
+        if (table.contains("velocity")) {
+            if (table.contains("mach") || table.contains("M") || table.contains("direction"))
+                reader_.error(std::string{name} + " accepts velocity OR Mach and direction");
+            result.velocity = vector(table, "velocity", Parameter::Velocity);
+        } else {
+            const auto mach = reader_.alias(table, "mach", "M");
+            result.mach = scalar(table, mach, Parameter::Mach);
+            if (!table[mach].is_string() && !(result.mach > 0))
+                reader_.error("prescribed Mach number must be positive");
+            result.direction = vector(table, "direction", Parameter::Direction);
+        }
+        return result;
+    }
+
     // An omitted backflow table selects rejection when the outlet reverses.
     Backflow<double> backflow(const toml::table& parent) {
         Backflow<double> result;
@@ -132,22 +152,10 @@ private:
             return total_inlet(table);
         }
         if (type == "SUPERSONIC_INLET" || type == "INLET_SUPERSONIC") {
-            keys(table, {"type", "pressure", "p", "temperature", "T", "velocity", "mach", "M", "direction"});
-            SupersonicInlet<double> result;
-            result.pressure = scalar(table, reader_.alias(table, "pressure", "p"), Parameter::Pressure);
-            result.temperature = scalar(table, reader_.alias(table, "temperature", "T"), Parameter::Temperature);
-            if (table.contains("velocity")) {
-                if (table.contains("mach") || table.contains("M") || table.contains("direction"))
-                    reader_.error("supersonic inlet accepts velocity OR Mach and direction");
-                result.velocity = vector(table, "velocity", Parameter::Velocity);
-            } else {
-                const auto mach = reader_.alias(table, "mach", "M");
-                result.mach = scalar(table, mach, Parameter::Mach);
-                if (!table[mach].is_string() && !(result.mach > 0))
-                    reader_.error("prescribed Mach number must be positive");
-                result.direction = vector(table, "direction", Parameter::Direction);
-            }
-            return result;
+            return static_flow<SupersonicInlet<double>>(table, "supersonic inlet");
+        }
+        if (type == "FAR_FIELD") {
+            return static_flow<FarField<double>>(table, "far field");
         }
         if (type == "SUPERSONIC_OUTLET" || type == "OUTLET_SUPERSONIC") {
             keys(table, {"type"});

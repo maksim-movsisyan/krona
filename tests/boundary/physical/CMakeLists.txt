@@ -23,6 +23,18 @@ foreach(case IN ITEMS thermodynamics walls evaluate incompressible thermal_liqui
         ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
 endforeach()
 
+add_executable(krona_test_physical_far_field test_far_field.cpp)
+target_link_libraries(krona_test_physical_far_field PRIVATE
+    krona_test_support krona::boundary_physical krona::riemann krona::transport_viscous)
+foreach(case IN ITEMS characteristics inviscid viscous)
+    add_test(NAME "boundary.physical.far_field.${case}"
+        COMMAND "${MPIEXEC_EXECUTABLE}" "${MPIEXEC_NUMPROC_FLAG}" 1
+                ${MPIEXEC_PREFLAGS} $<TARGET_FILE:krona_test_physical_far_field> ${MPIEXEC_POSTFLAGS} "${case}")
+    set_tests_properties("boundary.physical.far_field.${case}" PROPERTIES
+        LABELS "boundary;physical;numerical" TIMEOUT 120 RUN_SERIAL TRUE
+        ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
+endforeach()
+
 set(expected_reverse "reverse flow requires explicit backflow data")
 set(expected_supersonic "not supersonic in the inward normal direction")
 set(expected_direction "inlet direction must point into the domain")
@@ -75,6 +87,13 @@ foreach(ranks IN ITEMS 1 2)
         LABELS "boundary;physical;profiles" PROCESSORS "${ranks}" TIMEOUT 120 RUN_SERIAL TRUE
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
 endforeach()
+add_test(NAME boundary.physical.profiles.far_field_config
+    COMMAND "${MPIEXEC_EXECUTABLE}" "${MPIEXEC_NUMPROC_FLAG}" 1
+            ${MPIEXEC_PREFLAGS} $<TARGET_FILE:krona_test_physical_profiles> ${MPIEXEC_POSTFLAGS} far_field_config)
+set_tests_properties(boundary.physical.profiles.far_field_config PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE PROCESSORS 1
+    LABELS "boundary;physical;profiles" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
+
 set(expected_invalid_profile "invalid sampled parameter or direction")
 set(expected_invalid_direction "invalid sampled parameter or direction")
 set(expected_dirty "call finalize()")

@@ -59,6 +59,18 @@ KOKKOS_INLINE_FUNCTION constexpr const char* incompatible_model(std::type_identi
 }
 
 template<class Real, class Model>
+inline constexpr bool has_far_field = Model::compressible && Model::thermal &&
+    requires(const Model& model, FaceContext<Real> context, Primitive<Real, true> inside, FarField<Real> condition) {
+        model.characteristics.far_field(model.eos, context, inside, condition, AbortErrors{});
+    };
+
+template<class Real, class Model>
+KOKKOS_INLINE_FUNCTION constexpr const char* incompatible_model(std::type_identity<FarField<Real>>, const Model&) {
+    return has_far_field<Real, Model> ? nullptr :
+        "Physical boundary: far field requires a compatible compressible characteristic model";
+}
+
+template<class Real, class Model>
 KOKKOS_INLINE_FUNCTION constexpr const char* incompatible_model(std::type_identity<PressureOutlet<Real>>, const Model&) {
     if constexpr (Model::compressible)
         return Model::has_characteristics ? nullptr : "Physical boundary: pressure outlet requires a characteristic policy";
@@ -158,15 +170,25 @@ KOKKOS_INLINE_FUNCTION bool valid_parameters(VelocityInlet<Real>& c, const Model
     return true;
 }
 
-template<class Real, class Model, class Errors>
-KOKKOS_INLINE_FUNCTION bool valid_parameters(SupersonicInlet<Real>& c, const Model&, const Errors& errors,
-                                             bool normalize) {
+template<class Real, class Condition, class Errors>
+KOKKOS_INLINE_FUNCTION bool valid_static_flow_parameters(Condition& c, const Errors& errors, bool normalize) {
     if (!positive_parameter(c.pressure, errors) || !positive_parameter(c.temperature, errors) ||
         !finite_vector(c.velocity, errors) ||
         !require_device(Kokkos::isfinite(c.mach) && c.mach >= Real{0}, errors, Error::Parameters,
                         "Physical boundary: invalid prescribed Mach number"))
         return false;
     return c.mach == Real{0} || direction_parameter(c.direction, errors, normalize);
+}
+
+template<class Real, class Model, class Errors>
+KOKKOS_INLINE_FUNCTION bool valid_parameters(SupersonicInlet<Real>& c, const Model&, const Errors& errors,
+                                             bool normalize) {
+    return valid_static_flow_parameters<Real>(c, errors, normalize);
+}
+
+template<class Real, class Model, class Errors>
+KOKKOS_INLINE_FUNCTION bool valid_parameters(FarField<Real>& c, const Model&, const Errors& errors, bool normalize) {
+    return valid_static_flow_parameters<Real>(c, errors, normalize);
 }
 
 template<class Real, class Model, class Errors>

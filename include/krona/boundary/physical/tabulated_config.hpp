@@ -29,7 +29,8 @@ struct TabulatedManagerTypes {
 template<class Model, class Exec = execution::ExecutionSpace, class Real = ComputeReal, class... CustomConditions>
 using TabulatedManager = typename detail::TabulatedManagerTypes<Model, Exec, Real, CustomConditions...>::template With<
     SlipWall<double>, AdiabaticWall<double>, IsothermalWall<double>, HeatFluxWall<double>,
-    VelocityInlet<double>, TotalConditionsInlet<double>, SupersonicInlet<double>, PressureOutlet<double>>;
+    VelocityInlet<double>, TotalConditionsInlet<double>, SupersonicInlet<double>, PressureOutlet<double>,
+    FarField<double>>;
 
 /// @brief Collectively binds the configuration and samples each CSV at local face centroids.
 /// @tparam Model Flow model used by the manager.

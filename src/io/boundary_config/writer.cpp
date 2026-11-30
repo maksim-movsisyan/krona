@@ -16,12 +16,12 @@ namespace {
 [[nodiscard]] std::string_view suggested_type(std::string_view source) noexcept {
     if (source == "BCInflowSupersonic") return "SUPERSONIC_INLET";
     if (source == "BCOutflowSupersonic") return "SUPERSONIC_OUTLET";
+    if (source == "BCFarfield") return "FAR_FIELD";
     if (source == "BCInflow" || source == "BCInflowSubsonic") return "TOTAL_CONDITIONS_INLET";
     if (source == "BCOutflow" || source == "BCOutflowSubsonic") return "PRESSURE_OUTLET";
     if (source == "BCWall" || source == "BCWallViscous") return "ADIABATIC_WALL";
     if (source == "BCWallViscousIsothermal") return "ISOTHERMAL_WALL";
     if (source == "BCWallInviscid" || source == "BCSymmetryPlane") return "SYMMETRY";
-    // Farfield is not implemented; ambiguous labels must not silently select a physical condition.
     return {};
 }
 
@@ -44,22 +44,27 @@ void parameter_examples(std::ostream& out, std::string_view type) {
     if (type == "TOTAL_CONDITIONS_INLET")
         out << "# total_pressure = 101325.0    # Total pressure [Pa]\n"
                "# total_temperature = 300.0    # Total temperature [K]\n"
-               "# direction = [1.0, 0.0, 0.0] # Replace with a direction into the domain.\n"
-               "# allow_choking = false       # Optional; default is false.\n";
+               "# direction = [1.0, 0.0, 0.0]  # Replace with a direction into the domain.\n"
+               "# allow_choking = false        # Optional; default is false.\n";
     else if (type == "SUPERSONIC_INLET")
         out << "# pressure = 101325.0          # Static pressure [Pa]\n"
-               "# temperature = 300.0         # Static temperature [K]\n"
-               "# mach = 2.0                  # Speed / sound speed.\n"
-               "# direction = [1.0, 0.0, 0.0] # Must give supersonic inward normal velocity.\n"
+               "# temperature = 300.0          # Static temperature [K]\n"
+               "# mach = 2.0                   # Speed / sound speed.\n"
+               "# direction = [1.0, 0.0, 0.0]  # Must give supersonic inward normal velocity.\n"
                "# Alternatively, replace mach and direction with velocity = [u, v, w].\n";
+    else if (type == "FAR_FIELD")
+        out << "# pressure = 101325.0          # Ambient static pressure [Pa]\n"
+               "# temperature = 300.0          # Ambient static temperature [K]\n"
+               "# velocity = [0.0, 0.0, 0.0]   # Ambient Cartesian velocity [m/s]\n"
+               "# Alternatively, replace velocity with mach and direction.\n";
     else if (type == "PRESSURE_OUTLET")
-        out << "# pressure = 101325.0          # Static back pressure [Pa]\n"
+        out << "# pressure = 101325.0           # Static back pressure [Pa]\n"
                "# Reverse flow is rejected unless an explicit backflow table is supplied.\n";
     else if (type == "ISOTHERMAL_WALL")
-        out << "# temperature = 300.0         # Wall temperature [K]\n"
-               "# velocity = [0.0, 0.0, 0.0]  # Optional wall velocity; default is zero.\n";
+        out << "# temperature = 300.0           # Wall temperature [K]\n"
+               "# velocity = [0.0, 0.0, 0.0]    # Optional wall velocity; default is zero.\n";
     else if (type == "ADIABATIC_WALL")
-        out << "# velocity = [0.0, 0.0, 0.0]  # Optional wall velocity; default is zero.\n";
+        out << "# velocity = [0.0, 0.0, 0.0]    # Optional wall velocity; default is zero.\n";
     else out << "# No additional parameters in this template type.\n";
 }
 
@@ -86,10 +91,10 @@ void generate_bc_template_config(const mesh::host::MeshPart& mesh, const std::fi
                "# Import labels are hints, not complete physical boundary conditions.\n"
                "# Supported physical types: SYMMETRY, SLIP_WALL, ADIABATIC_WALL, ISOTHERMAL_WALL,\n"
                "# HEAT_FLUX_WALL, PRESSURE_OUTLET, TOTAL_CONDITIONS_INLET, VELOCITY_INLET,\n"
-               "# SUPERSONIC_INLET, SUPERSONIC_OUTLET.\n"
+               "# SUPERSONIC_INLET, SUPERSONIC_OUTLET, FAR_FIELD.\n"
                "# Total/supersonic inlets require a compressible model; use VELOCITY_INLET\n"
                "# for incompressible inflow. Isothermal and heat-flux walls require temperature.\n"
-               "# Farfield and custom physical conditions cannot be selected by this parser.\n"
+               "# FAR_FIELD requires a compressible characteristic model.\n"
             << "# Patches: " << mesh.patches.size() << "\n"
             << "# Global boundary faces: " << mesh.n_bfaces_g << "\n"
             << "# Labelled faces: " << mesh.n_labeled_bfaces_g << "\n"
@@ -112,8 +117,6 @@ void generate_bc_template_config(const mesh::host::MeshPart& mesh, const std::fi
             out << "\nsource_type = "; quoted(out, patch.source_type);
             out << "\nglobal_face_count = " << global_patch_faces[p] << "\n";
             if (type.empty()) {
-                if (patch.source_type == "BCFarfield")
-                    out << "# No built-in physical farfield condition is implemented.\n";
                 out << "# TODO: set type to a supported physical condition and add its parameters,\n"
                        "# or assign a custom condition through the C++ manager.\n"
                        "# No physical type has been selected for this patch.\n";

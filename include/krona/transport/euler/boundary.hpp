@@ -36,10 +36,11 @@ template<class C>inline constexpr bool prepared_trace=false;
 template<class R>inline constexpr bool prepared_trace<boundary::physical::PressureOutlet<R>> =true;
 template<class R>inline constexpr bool prepared_trace<boundary::physical::TotalConditionsInlet<R>> =true;
 template<class R>inline constexpr bool prepared_trace<boundary::physical::SupersonicInlet<R>> =true;
+template<class R>inline constexpr bool prepared_trace<boundary::physical::FarField<R>> =true;
 template<class R>inline constexpr bool prepared_trace<boundary::physical::VelocityInlet<R>> =true;
 } // namespace detail
 
-/// @brief Uses the prepared primitive face value for inlet and pressure-outlet conditions.
+/// @brief Uses prepared primitive face values for inlets, pressure outlets and far-field conditions.
 /// Mechanical walls reflect relative normal velocity using the interior trace.
 /// Other conditions use physical::evaluate to construct an exterior state.
 struct PreparedExterior {

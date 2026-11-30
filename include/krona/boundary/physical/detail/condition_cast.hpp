@@ -36,6 +36,10 @@ template<class Real, class O> SupersonicInlet<Real> condition_cast(SupersonicInl
     return {static_cast<Real>(c.pressure), static_cast<Real>(c.temperature), math::cast<Real>(c.velocity),
             static_cast<Real>(c.mach), math::cast<Real>(c.direction)};
 }
+template<class Real, class O> FarField<Real> condition_cast(FarField<O> c) {
+    return {static_cast<Real>(c.pressure), static_cast<Real>(c.temperature), math::cast<Real>(c.velocity),
+            static_cast<Real>(c.mach), math::cast<Real>(c.direction)};
+}
 template<class Real, class O> VelocityInlet<Real> condition_cast(VelocityInlet<O> c) {
     return {math::cast<Real>(c.velocity), static_cast<Real>(c.temperature)};
 }

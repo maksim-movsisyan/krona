@@ -128,12 +128,12 @@ struct TotalParameters {
     { profile::validate<Exec>(pressure,range); profile::validate<Exec>(temperature,range); profile::validate<Exec>(direction,range); }
 };
 
-/// @brief Samples static pressure, temperature and the selected description of supersonic velocity.
-template<class R, class P, class T, class V, class M, class D>
-struct SupersonicParameters {
+/// @brief Samples static pressure, temperature and velocity given directly or through Mach and direction.
+template<class R, template<class> class Condition, class P, class T, class V, class M, class D>
+struct StaticFlowParameters {
     P pressure; T temperature; V velocity; M mach; D direction;
     template<class C> KOKKOS_INLINE_FUNCTION auto operator()(const C& c) const
-    { return SupersonicInlet<R>{scalar_parameter<R>(pressure,c),scalar_parameter<R>(temperature,c),
+    { return Condition<R>{scalar_parameter<R>(pressure,c),scalar_parameter<R>(temperature,c),
         vector_parameter<R>(velocity,c),scalar_parameter<R>(mach,c),vector_parameter<R>(direction,c)}; }
     template<class Exec> void validate(PatchRange range) const
     {
@@ -222,7 +222,7 @@ template<class R=ComputeReal, class P, class T, class D>
 /// @param velocity Supplies the full inlet velocity.
 template<class R=ComputeReal, class P, class T, class V>
 [[nodiscard]] KOKKOS_INLINE_FUNCTION auto supersonic_inlet(P pressure,T temperature,V velocity)
-{ return profiled<SupersonicInlet<R>>(detail::SupersonicParameters<R,P,T,V,R,Vector<R>>{pressure,temperature,velocity,R{0},{}}); }
+{ return profiled<SupersonicInlet<R>>(detail::StaticFlowParameters<R,SupersonicInlet,P,T,V,R,Vector<R>>{pressure,temperature,velocity,R{0},{}}); }
 
 /// @brief Builds a supersonic inlet whose speed is set by Mach number and sound speed.
 /// @param pressure Supplies static pressure.
@@ -231,7 +231,21 @@ template<class R=ComputeReal, class P, class T, class V>
 /// @param direction Supplies the inward direction.
 template<class R=ComputeReal, class P, class T, class M, class D>
 [[nodiscard]] KOKKOS_INLINE_FUNCTION auto supersonic_mach_inlet(P pressure,T temperature,M mach,D direction)
-{ return profiled<SupersonicInlet<R>>(detail::SupersonicParameters<R,P,T,Vector<R>,M,D>{pressure,temperature,{},mach,direction}); }
+{ return profiled<SupersonicInlet<R>>(detail::StaticFlowParameters<R,SupersonicInlet,P,T,Vector<R>,M,D>{pressure,temperature,{},mach,direction}); }
+
+/// @brief Builds a far-field condition from ambient static pressure, temperature and Cartesian velocity.
+template<class R=ComputeReal, class P, class T, class V>
+[[nodiscard]] KOKKOS_INLINE_FUNCTION auto far_field(P pressure, T temperature, V velocity) {
+    return profiled<FarField<R>>(
+        detail::StaticFlowParameters<R, FarField, P, T, V, R, Vector<R>>{pressure, temperature, velocity, R{0}, {}});
+}
+
+/// @brief Builds a far-field condition with ambient velocity set by Mach number and direction.
+template<class R=ComputeReal, class P, class T, class M, class D>
+[[nodiscard]] KOKKOS_INLINE_FUNCTION auto far_field_mach(P pressure, T temperature, M mach, D direction) {
+    return profiled<FarField<R>>(
+        detail::StaticFlowParameters<R, FarField, P, T, Vector<R>, M, D>{pressure, temperature, {}, mach, direction});
+}
 
 /// @brief Builds an outlet with a prescribed pressure and an optional reverse-flow policy.
 /// @param pressure Supplies the target static pressure.

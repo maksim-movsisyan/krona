@@ -261,6 +261,58 @@ void tabulated_case(const Exec& exec)
     near(temperature(6), reference_outlet.face.temperature, tol, "CSV reservoir temperature during backflow");
 }
 
+/// @brief Loads ambient data through both numeric and CSV-backed far-field bindings.
+void far_field_config_case(const Exec& exec) {
+    const auto config = ph::parse_config(R"toml(
+[[boundary_condition]]
+patch_id = 0
+name = "first"
+type = "FAR_FIELD"
+pressure = 96000.0
+temperature = "data/tabulated_temperature.csv"
+mach = 2.0
+direction = [-2.0, 0.0, 0.0]
+
+[[boundary_condition]]
+patch_id = 1
+name = "second"
+type = "FAR_FIELD"
+pressure = 99000.0
+temperature = 310.0
+velocity = [-800.0, 2.0, 0.0]
+
+[[boundary_condition]]
+patch_id = 2
+name = "empty"
+type = "SYMMETRY"
+
+[unlabelled]
+type = "SYMMETRY"
+)toml");
+    const auto host = fixture();
+    const krona::mesh::device::MeshStorage<Exec> mesh(host, {.data = mesh_data}, exec);
+    const bc::BoundaryLayout<Exec, R> layout(host, mesh.view(), exec);
+    ph::TabulatedManager<Model, Exec, R> boundary(layout, Model{});
+    ph::configure_tabulated(boundary, config, host, krona::mpi::CommView::world());
+    boundary.finalize();
+
+    Fields fields(exec, layout.required_field_size());
+    Kokkos::deep_copy(exec, fields.u, R{-700});
+    ph::Status<Exec> status(exec);
+    status.begin_async();
+    boundary.apply_async(fields.views(), status);
+    status.check();
+
+    const auto temperature = snapshot(exec, fields.T);
+    const auto ux = snapshot(exec, fields.u);
+    const auto gas = Model{}.eos;
+    near(temperature(3), R{350}, tol, "First far-field sample");
+    near(temperature(4), R{370}, tol, "Second far-field sample");
+    near(ux(3), R{-2} * gas.from_pT(R{96000}, R{350}).sound_speed, tol, "Far-field Mach and direction");
+    near(temperature(5), R{310}, tol, "Constant far-field temperature");
+    near(ux(5), R{-800}, tol, "Constant far-field velocity");
+}
+
 /// @brief Runs characteristic-factory equivalence checks in float and double.
 void factories_case(const Exec& exec){direct_factories<float>(exec);direct_factories<double>(exec);}
 
@@ -478,7 +530,7 @@ int main(int argc,char**argv)
 {
     constexpr std::array cases{Case{"walls",walls_case},Case{"arrays",arrays_case},Case{"heat_flux",heat_flux_case},Case{"liquid",liquid_case},
         Case{"factories",factories_case},Case{"shared",shared_case},Case{"lambda",lambda_case},Case{"mechanical_projection",mechanical_projection_case},Case{"once",once_case},Case{"empty",empty_case},Case{"distributed",distributed_case},
-        Case{"tabulated",tabulated_case},
+        Case{"tabulated",tabulated_case},Case{"far_field_config",far_field_config_case},
         Case{"invalid_profile",invalid_profile_case},Case{"invalid_direction",invalid_direction_case},Case{"dirty",dirty_case},Case{"short_array",short_array_case},
         Case{"wrong_range",wrong_range_case},Case{"missing_law",missing_law_case},Case{"incompatible",incompatible_case},Case{"interior",interior_case},Case{"output",output_case},Case{"checked_custom",checked_custom_case},Case{"backflow",backflow_case}};
     return krona::test::run(argc,argv,"physical_profiles",cases);

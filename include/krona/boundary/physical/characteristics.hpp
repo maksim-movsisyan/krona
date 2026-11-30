@@ -16,6 +16,55 @@ struct PerfectGasCharacteristics {
     template<class Real>
     void validate(const thermodynamics::IdealGas<Real>&) const {}
 
+    /// @brief Combines normal characteristics from the interior and ambient ideal-gas states.
+    /// @param specified Ambient static state with either Cartesian velocity or Mach and direction.
+    template<class GasReal, class Real, class Errors>
+    KOKKOS_INLINE_FUNCTION Primitive<Real, true> far_field(const thermodynamics::IdealGas<GasReal>& eos,
+                                                          const FaceContext<Real>& context,
+                                                          Primitive<Real, true> inside,
+                                                          FarField<Real> specified,
+                                                          const Errors& errors) const {
+        thermodynamics::AcousticState<Real> interior, ambient;
+        if (!eos.try_acoustic_from_pT(inside.pressure, inside.temperature, interior) ||
+            !eos.try_acoustic_from_pT(specified.pressure, specified.temperature, ambient)) {
+            errors.fail(Error::Characteristics, "Physical boundary: invalid far-field thermodynamic state");
+            return inside;
+        }
+
+        const auto n = normal(context);
+        const Real a_i = interior.sound_speed;
+        const Real u_i = inside.velocity.dot(n);
+        if (u_i >= a_i)
+            return inside;
+
+        const Real a_inf = ambient.sound_speed;
+        const auto velocity = specified.mach > Real{0} ? specified.direction * (specified.mach * a_inf)
+                                                       : specified.velocity;
+        const Primitive<Real, true> outside{specified.pressure, velocity, specified.temperature};
+        if (u_i <= -a_i)
+            return outside;
+
+        const Real u_inf = velocity.dot(n);
+        const Real gamma = static_cast<Real>(eos.gamma);
+        const Real gamma_minus_one = gamma - Real{1};
+        // Combine J+ from the interior with J- from the ambient flow.
+        const Real u_face = u_i / Real{2} + u_inf / Real{2} + (a_i - a_inf) / gamma_minus_one;
+        const Real a_face = a_i / Real{2} + a_inf / Real{2} + (gamma_minus_one / Real{4}) * (u_i - u_inf);
+        if (!(a_face > Real{0}) || !Kokkos::isfinite(a_face) || !Kokkos::isfinite(u_face)) {
+            errors.fail(Error::Characteristics, "Physical boundary: incompatible far-field characteristics");
+            return inside;
+        }
+
+        // Entropy and tangential velocity follow the gas through the face.
+        const bool inflow = u_face < Real{0};
+        const auto& upstream = inflow ? outside : inside;
+        const Real ratio = a_face / (inflow ? a_inf : a_i);
+        const Real temperature_ratio = ratio * ratio;
+        const Real pressure = upstream.pressure * Kokkos::pow(temperature_ratio, gamma / gamma_minus_one);
+        const auto face_velocity = upstream.velocity + n * (u_face - upstream.velocity.dot(n));
+        return {pressure, face_velocity, upstream.temperature * temperature_ratio};
+    }
+
     /// @brief Uses the interior entropy and outgoing characteristic to recover a pressure-outlet state.
     /// @tparam EOS Ideal-gas equation of state.
     /// @tparam Real Floating-point type of the face calculation.

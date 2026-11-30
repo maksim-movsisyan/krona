@@ -1,0 +1,62 @@
+[[boundary_condition]]
+patch_id = 0
+name = "in"
+family = ""
+source_type = "UserDefined"
+global_face_count = 60
+type = "SUPERSONIC_INLET"
+pressure = 5585.0
+temperature = 107.14285714
+mach = 3.0
+direction = [1.0, 0.0, 0.0]
+
+
+[[boundary_condition]]
+patch_id = 1
+name = "out"
+family = ""
+source_type = "UserDefined"
+global_face_count = 60
+type = "PRESSURE_OUTLET"
+pressure = 5585.0
+
+
+[[boundary_condition]]
+patch_id = 2
+name = "sym"
+family = ""
+source_type = "UserDefined"
+global_face_count = 10
+type = "SYMMETRY"
+
+
+[[boundary_condition]]
+patch_id = 3
+name = "plate"
+family = ""
+source_type = "UserDefined"
+global_face_count = 90
+type = "ADIABATIC_WALL"
+
+
+[[boundary_condition]]
+patch_id = 4
+name = "up"
+family = ""
+source_type = "UserDefined"
+global_face_count = 100
+type = "FAR_FIELD"
+pressure = 5585.0
+temperature = 107.14285714
+mach = 3.0
+direction = [1.0, 0.0, 0.0]
+
+
+[[boundary_condition]]
+patch_id = 5
+name = "symmetry"
+family = ""
+source_type = "UserDefined"
+global_face_count = 12000
+type = "SYMMETRY"
+

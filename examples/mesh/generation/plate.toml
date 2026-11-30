@@ -1,0 +1,126 @@
+# =============================================================================
+# Flat Plate Geometry (2D Cross-section at z = 0.0, reverse-engineered from plate_D.cas)
+# =============================================================================
+#
+#    (7)=======(6)==================(5)=========================(4) Y = 0.00263
+#     |         |                    |                           |
+#   i |   sym   |    plate_1         |         plate_2           | out
+#   n |  block  |     block          |          block            |
+#     |  (10)   |     (45)           |          (45)             |
+#    (0)=======(1)==================(2)=========================(3) Y = 0.0
+#      <--sym--> <-------------------- plate ------------------->
+#
+#    X = -0.001315  X = 0.0          X = 0.01216917              X = 0.03945
+#
+#  Note:
+#    - 2D bounding box: Lx = 0.040765 m, Ly = 0.00263 m.
+#    - Extruded along +z by 10% of max(Lx, Ly): Lz = 0.0040765 m (Nz = 1).
+#    - Geometric growth factors recovered from .cas:
+#        * sym (x):     alpha = 1 / 1.04  -> r = (1 / 1.04)^9
+#        * plate_1 (x): alpha = 1.03      -> r = 1.03^44
+#        * plate_2 (x): alpha = 1 / 0.99  -> r = (1 / 0.99)^44
+#        * all (y):     alpha = 1.10      -> r = 1.10^59
+# =============================================================================
+
+[mesh]
+name = "FlatPlate"
+scale = 1.0
+
+# -----------------------------------------------------------------------------
+# 1. Macro Vertices (0-based indexing)
+# -----------------------------------------------------------------------------
+vertices = [
+  # --- z = 0.0 plane (bottom plane) ---
+  [-0.001315,   0.0,     0.0],        #  0: Inlet bottom left
+  [ 0.0,        0.0,     0.0],        #  1: Plate leading edge bottom
+  [ 0.01216917, 0.0,     0.0],        #  2: Plate grading split bottom
+  [ 0.03945,    0.0,     0.0],        #  3: Outlet bottom right
+  [ 0.03945,    0.00263, 0.0],        #  4: Outlet top right
+  [ 0.01216917, 0.00263, 0.0],        #  5: Plate grading split top
+  [ 0.0,        0.00263, 0.0],        #  6: Plate leading edge top
+  [-0.001315,   0.00263, 0.0],        #  7: Inlet top left
+
+  # --- z = 0.0040765 plane (top plane, 10% of Lx = 0.040765) ---
+  [-0.001315,   0.0,     0.0040765],  #  8: Inlet bottom left (+z)
+  [ 0.0,        0.0,     0.0040765],  #  9: Plate leading edge bottom (+z)
+  [ 0.01216917, 0.0,     0.0040765],  # 10: Plate grading split bottom (+z)
+  [ 0.03945,    0.0,     0.0040765],  # 11: Outlet bottom right (+z)
+  [ 0.03945,    0.00263, 0.0040765],  # 12: Outlet top right (+z)
+  [ 0.01216917, 0.00263, 0.0040765],  # 13: Plate grading split top (+z)
+  [ 0.0,        0.00263, 0.0040765],  # 14: Plate leading edge top (+z)
+  [-0.001315,   0.00263, 0.0040765]   # 15: Inlet top left (+z)
+]
+
+# -----------------------------------------------------------------------------
+# 2. Macro Blocks (HEXA_8 topology)
+# -----------------------------------------------------------------------------
+[[blocks]]
+name = "sym_block"
+vertices = [0, 1, 6, 7, 8, 9, 14, 15]
+cells = [10, 60, 1]
+grading_type = ["geometric", "geometric", "uniform"]
+grading = [0.7025867378460506, 276.8013895781611, 1.0]
+
+[[blocks]]
+name = "plate_block_1"
+vertices = [1, 2, 5, 6, 9, 10, 13, 14]
+cells = [45, 60, 1]
+grading_type = ["geometric", "geometric", "uniform"]
+grading = [3.6714523254101643, 276.8013895781611, 1.0]
+
+[[blocks]]
+name = "plate_block_2"
+vertices = [2, 3, 4, 5, 10, 11, 12, 13]
+cells = [45, 60, 1]
+grading_type = ["geometric", "geometric", "uniform"]
+grading = [1.5561499357002227, 276.8013895781611, 1.0]
+
+# -----------------------------------------------------------------------------
+# 3. Boundary Patches (QUAD_4 external faces)
+# -----------------------------------------------------------------------------
+[[boundaries]]
+name = "in"
+faces = [
+  [0, 8, 15, 7]           # Normal: -x
+]
+
+[[boundaries]]
+name = "out"
+faces = [
+  [3, 4, 12, 11]          # Normal: +x
+]
+
+[[boundaries]]
+name = "sym"
+faces = [
+  [0, 1, 9, 8]            # Bottom symmetry before plate (normal: -y)
+]
+
+[[boundaries]]
+name = "plate"
+faces = [
+  [1, 2, 10, 9],          # Plate part 1 (normal: -y)
+  [2, 3, 11, 10]          # Plate part 2 (normal: -y)
+]
+
+[[boundaries]]
+name = "up"
+faces = [
+  [7, 15, 14, 6],         # Top wall above sym_block (normal: +y)
+  [6, 14, 13, 5],         # Top wall above plate_block_1 (normal: +y)
+  [5, 13, 12, 4]          # Top wall above plate_block_2 (normal: +y)
+]
+
+[[boundaries]]
+name = "symmetry"
+faces = [
+  # --- Front planes (z = 0.0, normal: -z) ---
+  [0, 7, 6, 1],
+  [1, 6, 5, 2],
+  [2, 5, 4, 3],
+
+  # --- Back planes (z = 0.0040765, normal: +z) ---
+  [8, 9, 14, 15],
+  [9, 10, 13, 14],
+  [10, 11, 12, 13]
+]

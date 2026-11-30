@@ -63,6 +63,16 @@ struct SupersonicInlet {
 /// @brief Extrapolates the interior state when all normal characteristics travel out of the domain.
 struct SupersonicOutlet {};
 
+/// @brief Ambient state for a compressible characteristic far-field boundary.
+template<class Real = ComputeReal>
+struct FarField {
+    Real pressure = 0;        ///< Ambient absolute static pressure.
+    Real temperature = 0;     ///< Ambient static temperature.
+    Vector<Real> velocity{};  ///< Ambient Cartesian velocity when mach is zero.
+    Real mach = 0;            ///< Positive Mach number for deriving the ambient speed.
+    Vector<Real> direction{}; ///< Ambient flow direction when Mach is supplied.
+};
+
 /// @brief Prescribes velocity for incompressible flow and extrapolates pressure.
 /// @tparam Real Floating-point type of the inlet data.
 template<class Real = ComputeReal>
@@ -104,7 +114,7 @@ namespace detail {
 template<class Real, class... Additional>
 using ConditionVariant = std::variant<Symmetry, SlipWall<Real>, AdiabaticWall<Real>,
     IsothermalWall<Real>, HeatFluxWall<Real>, PressureOutlet<Real>, TotalConditionsInlet<Real>,
-    VelocityInlet<Real>, SupersonicInlet<Real>, SupersonicOutlet, Additional...>;
+    VelocityInlet<Real>, SupersonicInlet<Real>, SupersonicOutlet, FarField<Real>, Additional...>;
 
 } // namespace detail
 

@@ -93,12 +93,13 @@ KOKKOS_INLINE_FUNCTION bool prepare_boundary(const boundary::FaceContext<R>& con
                                   physical::Corrections<>{}, TrialErrors{&bad}).face;
         if (bad) return false;
 
-        // Outflow extrapolates velocity and temperature in the normal direction.
+        // The far field uses zero normal viscous gradients independently of the inviscid trace.
         // A pressure-outlet backflow uses its characteristic inlet trace.
-        bool outflow = std::is_same_v<Numeric, physical::SupersonicOutlet>;
+        bool extrapolate_diffusion = std::is_same_v<Numeric, physical::SupersonicOutlet> ||
+                                     std::is_same_v<Numeric, physical::FarField<R>>;
         if constexpr (std::is_same_v<Numeric, physical::PressureOutlet<R>>)
-            outflow = face.velocity.dot(n) >= R{0};
-        if (outflow) {
+            extrapolate_diffusion = face.velocity.dot(n) >= R{0};
+        if (extrapolate_diffusion) {
             face.velocity = owner.velocity + du;
             face.temperature = owner.temperature + dt;
             heat_prescribed = true;
