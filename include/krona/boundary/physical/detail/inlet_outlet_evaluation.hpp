@@ -1,6 +1,7 @@
 #pragma once
 
 #include <krona/boundary/physical/detail/parameters.hpp>
+#include <Kokkos_NumericTraits.hpp>
 
 namespace krona::boundary::physical::detail {
 
@@ -77,6 +78,14 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(TotalConditionsInlet<Real> specifie
     return Evaluation{face, face};
 }
 
+/// @brief Estimates roundoff in the projected velocity and acoustic compatibility at a pressure outlet.
+template<class Real>
+KOKKOS_INLINE_FUNCTION Real pressure_outlet_roundoff(Vector<Real> velocity, Real sound_speed) {
+    const Real scale = Kokkos::max(sound_speed, Kokkos::max(Kokkos::abs(velocity.x),
+        Kokkos::max(Kokkos::abs(velocity.y), Kokkos::abs(velocity.z))));
+    return Real{8} * Kokkos::epsilon_v<Real> * scale;
+}
+
 /// @brief Applies an outlet pressure, including extrapolation or backflow when indicated by the normal
 /// velocity.
 template<class Real, class Model, class Law, class Correction, class Errors>
@@ -85,14 +94,16 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(PressureOutlet<Real> specified, con
                                              const Law&, const Correction& correction,
                                              [[maybe_unused]] const Errors& errors) {
     auto face = inside;
-    const Real un = inside.velocity.dot(normal(c));
+    const auto n = normal(c);
+    const Real un = inside.velocity.dot(n);
     if constexpr (Model::compressible) {
         if constexpr (Model::has_characteristics) {
             const auto qi = model.thermodynamic(inside);
             // An outward supersonic state carries all characteristics out of the domain.
             if (un >= qi.sound_speed)
                 return Evaluation{inside, inside};
-            if (un < Real{0})
+            const Real roundoff = pressure_outlet_roundoff(inside.velocity, static_cast<Real>(qi.sound_speed));
+            if (un < -roundoff)
                 face = backflow(specified, c, inside, model, errors);
             else {
                 if constexpr (requires {
@@ -103,7 +114,7 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(PressureOutlet<Real> specified, con
                 else
                     face = model.characteristics.outlet(model.eos, c, inside, specified.pressure);
                 // A subsonic pressure closure can itself reverse the normal velocity.
-                if (face.velocity.dot(normal(c)) < Real{0})
+                if (face.velocity.dot(n) < -roundoff)
                     face = backflow(specified, c, inside, model, errors);
             }
         } else

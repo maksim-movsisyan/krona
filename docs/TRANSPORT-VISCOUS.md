@@ -51,6 +51,8 @@ This retains the tangential gradient and recovers the exact gradient of an affin
 
 The boundary calculation extrapolates tangentially from the owner using `x_f - x_O - h*n`, where `h` is the normal distance to the face. The condition supplies the normal derivatives or the trace from which they are computed.
 
+If the reconstructed face data are inadmissible, the viscous operator retries that face using cell-centred inputs for the boundary condition. The prescribed trace or heat flux still applies, and the supplied tangential gradients still enter the stress. The operator reports an error if this retry also fails.
+
 For `HeatFluxWall`, the energy flux uses the prescribed $q_n$ directly. The base face evaluation also reconstructs a face temperature for the property law. A nonzero $q_n$ requires positive conductivity at the owner state and gives `dT/dn = -q_n/lambda(W_O)`. When the gradient stencil needs boundary slots, use `WallHeatFlux{values, properties}` as the law passed to `boundary.apply_async()`. It uses that same conversion.
 
 Use the same conditions, geometry and evaluation time for the residual and Jacobian, and use the same EOS in the operator and boundary model.
@@ -63,7 +65,7 @@ $$\delta(\mathbf u_f\cdot\mathbf t)= \delta\mathbf u_f\cdot\mathbf t+\mathbf u_f
 
 The off-diagonal blocks connect neighbours by face. The derivatives are first formed in primitive variables and multiplied by [the primitive-from-conservative Jacobian](FLOW.md#state-transformation-jacobians) to obtain conservative columns.
 
-`WallLinearization` uses analytic affine relations for no-slip walls, slip walls and symmetry. For other conditions it calls `FiniteDifferenceBoundary`, which perturbs the owner primitives and re-evaluates the boundary flux using the frozen material and gradients. Near a switch between characteristic branches the result is a local numerical slope. Each boundary block adds to the owner diagonal.
+`WallLinearization` uses analytic affine relations for no-slip walls, slip walls and symmetry. For other conditions it calls `FiniteDifferenceBoundary`, which perturbs the owner primitives and re-evaluates the boundary flux with the base face's reconstruction order, material and cell gradients. Near a switch between characteristic branches the result is a local numerical slope. Each boundary block adds to the owner diagonal.
 
 Pass `FiniteDifferenceBoundary{}` after `time` in `add_boundary_jacobian_async()` or `add_jacobian_async()` to use probes on all patches. A custom device-callable policy at the same argument position receives `(BoundaryLinearizationInput, condition, model, properties)` and returns a `BoundaryJacobian<Real>` for the flux per unit area.
 

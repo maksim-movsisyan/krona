@@ -21,6 +21,7 @@ struct BoundaryFace {
     math::Matrix3<R> velocity_owner;        ///< Derivative of face velocity with respect to owner-cell velocity.
     math::Matrix3<R> normal_gradient_owner; ///< Derivative of the outward normal velocity gradient with respect to owner-cell velocity.
     R thermal_gradient_owner = 0;           ///< Derivative of the outward normal temperature gradient with respect to owner-cell temperature.
+    bool first_order = false;               ///< Whether this face dropped the explicit extrapolation from the owner.
 };
 
 struct TrialErrors {
@@ -35,20 +36,14 @@ KOKKOS_INLINE_FUNCTION Vector<R> wall_gradient(Vector<R> gradient, Vector<R> n, 
     return gradient + n * ((derivative - gradient.dot(n)) / n.norm2());
 }
 
-/// @brief Resolves prescribed wall data, characteristic inlet states and extrapolated outlets.
-/// @param condition Typed patch condition. Profile data are sampled at the face and current time
-/// @param frozen Holds the base molecular coefficients during a finite-difference probe.
 template<class R, class Condition, class Model, class Properties>
-KOKKOS_INLINE_FUNCTION bool prepare_boundary(const boundary::FaceContext<R>& context, const Condition& condition,
-                                             const Model& model, State<R> owner,
-                                             Gradients<R> gradients, const Properties& properties, R bulk,
-                                             BoundaryFace<R>& result, const Material<R>* frozen = nullptr) {
-    if (!positive(context.distance) || !valid(owner) || !valid(gradients)) return false;
-
+KOKKOS_INLINE_FUNCTION bool try_boundary_reconstruction(const boundary::FaceContext<R>& context,
+    const Condition& condition, const Model& model, State<R> owner, Gradients<R> gradients,
+    const Properties& properties, R bulk, BoundaryFace<R>& result, bool first_order, const Material<R>* frozen) {
     const auto n = physical::normal(context);
     const Vector<R> tangent{context.tx, context.ty, context.tz};
-    const auto du = gradients.velocity_increment(tangent);
-    const R dt = gradients.temperature.dot(tangent);
+    const auto du = first_order ? Vector<R>{} : gradients.velocity_increment(tangent);
+    const R dt = first_order ? R{0} : gradients.temperature.dot(tangent);
     
     const auto numeric = physical::sample_condition(condition, context);
     using Numeric = std::remove_cvref_t<decltype(numeric)>;
@@ -75,8 +70,11 @@ KOKKOS_INLINE_FUNCTION bool prepare_boundary(const boundary::FaceContext<R>& con
             if constexpr (std::is_same_v<Numeric, physical::HeatFluxWall<R>>) heat = numeric.flux;
             heat_prescribed = true;
             // Reconstruct the face temperature only when evaluating material coefficients.
-            if (!frozen)
-                face.temperature += dt + context.distance * wall_temperature_gradient(heat, owner, properties);
+            if (!frozen) {
+                const R thermal_derivative = wall_temperature_gradient(heat, owner, properties);
+                if (!Kokkos::isfinite(thermal_derivative)) return false;
+                if (!first_order) face.temperature += dt + context.distance * thermal_derivative;
+            }
         }
     } else if constexpr (slip_wall<Numeric, R>) {
         Vector<R> wall{};
@@ -97,8 +95,17 @@ KOKKOS_INLINE_FUNCTION bool prepare_boundary(const boundary::FaceContext<R>& con
         // A pressure-outlet backflow uses its characteristic inlet trace.
         bool extrapolate_diffusion = std::is_same_v<Numeric, physical::SupersonicOutlet> ||
                                      std::is_same_v<Numeric, physical::FarField<R>>;
-        if constexpr (std::is_same_v<Numeric, physical::PressureOutlet<R>>)
-            extrapolate_diffusion = face.velocity.dot(n) >= R{0};
+        if constexpr (std::is_same_v<Numeric, physical::PressureOutlet<R>>) {
+            const R face_normal_speed = face.velocity.dot(n);
+            extrapolate_diffusion = face_normal_speed >= R{0};
+            if constexpr (Model::compressible && requires { model.thermodynamic(owner).sound_speed; }) {
+                if (face_normal_speed < R{0}) {
+                    const R sound_speed = static_cast<R>(model.thermodynamic(owner).sound_speed);
+                    const R roundoff = physical::detail::pressure_outlet_roundoff(owner.velocity, sound_speed);
+                    extrapolate_diffusion = face_normal_speed >= -roundoff;
+                }
+            }
+        }
         if (extrapolate_diffusion) {
             face.velocity = owner.velocity + du;
             face.temperature = owner.temperature + dt;
@@ -117,7 +124,25 @@ KOKKOS_INLINE_FUNCTION bool prepare_boundary(const boundary::FaceContext<R>& con
          wall_gradient(gradients.w, n, velocity_normal.z), 
          wall_gradient(gradients.temperature, n, temperature_normal)},
         material, heat, heat_prescribed, slip_wall<Numeric, R>};
+    result.first_order = first_order;
     return material.molecular.valid() && valid(result.data.gradients);
+}
+
+/// @brief Prepares a viscous face, retrying with cell-centred inputs if extrapolation is inadmissible.
+/// @param base Supplies the accepted reconstruction order and frozen material for a Jacobian probe.
+template<class R, class Condition, class Model, class Properties>
+KOKKOS_INLINE_FUNCTION bool prepare_boundary(const boundary::FaceContext<R>& context, const Condition& condition,
+    const Model& model, State<R> owner, Gradients<R> gradients, const Properties& properties, R bulk,
+    BoundaryFace<R>& result, const BoundaryFace<R>* base = nullptr) {
+    if (!positive(context.distance) || !valid(owner) || !valid(gradients)) return false;
+
+    if (base)
+        return try_boundary_reconstruction(context, condition, model, owner, gradients, properties, bulk,
+                                           result, base->first_order, &base->data.material);
+    return try_boundary_reconstruction<R>(context, condition, model, owner, gradients, properties, bulk,
+                                          result, false, nullptr) ||
+           try_boundary_reconstruction<R>(context, condition, model, owner, gradients, properties, bulk,
+                                          result, true, nullptr);
 }
 
 } // namespace krona::transport::viscous::detail

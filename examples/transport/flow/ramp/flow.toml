@@ -22,9 +22,9 @@ conductivity = "constant_prandtl"
 prandtl = 0.72
 
 [flow.pseudo_time]
-cfl = 0.5
+cfl = 40.0
 relaxation = 1.0
-maximum_iterations = 15000
+maximum_iterations = 20000
 relative_tolerance = 1e-6
 absolute_tolerance = 1e-8
 

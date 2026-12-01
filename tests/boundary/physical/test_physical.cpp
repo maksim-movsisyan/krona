@@ -303,10 +303,20 @@ void extension_case(const Exec& exec)
     status.check();
 }
 
+struct NearStagnationOutlet : ph::PerfectGasCharacteristics {
+    KOKKOS_INLINE_FUNCTION ph::Primitive<Real, true> outlet(const Gas& eos,
+        const krona::boundary::FaceContext<Real>&, ph::Primitive<Real, true> inside, Real pressure) const {
+        const Real sound_speed = eos.from_pT(inside.pressure, inside.temperature).sound_speed;
+        inside.pressure = pressure;
+        inside.velocity.x = -Real{4} * Kokkos::epsilon_v<Real> * sound_speed;
+        return inside;
+    }
+};
+
 /// @brief Checks inlet/outlet invariants, sonic limits, oblique directions and explicit backflow modes.
 void characteristic_case(const Exec& exec)
 {
-    Kokkos::View<Real*[22],Memory> result("characteristics",1);
+    Kokkos::View<Real*[26],Memory> result("characteristics",1);
     const auto model=gas_model();
     Kokkos::parallel_for("test/characteristics",Kokkos::RangePolicy<Exec>(exec,0,1),KOKKOS_LAMBDA(int) {
         krona::boundary::FaceContext<Real> c;c.nx=1;c.distance=1;
@@ -358,6 +368,20 @@ void characteristic_case(const Exec& exec)
         const ph::SupersonicInlet<Real> mach{100000,300,{},2,{-1,0,0}};
         const auto imposed=ph::evaluate(mach,c,input,model).face;
         result(0,21)=imposed.velocity.x/model.thermodynamic(imposed).sound_speed;
+
+        // The reconstructed ramp trace has a tiny negative normal velocity at an outgoing boundary.
+        const ph::Primitive<Real, true> ramp{static_cast<Real>(2398.21987606),
+            {static_cast<Real>(-2.84217094304e-14), 20, 0}, static_cast<Real>(318.564935526)};
+        const ph::PressureOutlet<Real> ramp_outlet{static_cast<Real>(1669.4394), {}};
+        const auto ramp_face = ph::evaluate(ramp_outlet, c, ramp, model).face;
+        result(0,22) = ramp_face.pressure;
+        result(0,23) = ramp_face.velocity.x;
+
+        // A slightly negative result from the pressure closure itself must also be accepted.
+        const ph::Compressible near_stagnation{Gas{}, NearStagnationOutlet{}};
+        const auto stagnant_face = ph::evaluate(ph::PressureOutlet<Real>{90000, {}}, c, inside, near_stagnation).face;
+        result(0,24) = stagnant_face.pressure;
+        result(0,25) = stagnant_face.velocity.x;
     });
     const auto h=host_snapshot(exec,result);
     close(h(0,0),Real{90000},"Subsonic pressure condition");close(h(0,1),Real{0},"Outgoing entropy",Real{64});
@@ -370,6 +394,10 @@ void characteristic_case(const Exec& exec)
     close(h(0,16),Real{-1},"Explicit inlet choking");close(h(0,17),Real{-3},"Liquid backflow normal component");
     close(h(0,18),Real{3},"Liquid backflow direction");close(h(0,19),Real{290},"Liquid backflow temperature");
     close(h(0,20),Real{-10},"Liquid backflow pressure");close(h(0,21),Real{-2},"Mach inlet conversion");
+    close(h(0,22),static_cast<Real>(1669.4394),"Ramp outlet accepts a normal trace at roundoff");
+    check(h(0,23) > Real{0},"Lower outlet pressure accelerates the ramp trace outward");
+    close(h(0,24),Real{90000},"Outlet accepts a near-zero normal speed after pressure recovery");
+    check(h(0,25) < Real{0},"Roundoff case exercises the negative sign after pressure recovery");
 }
 
 /// @brief Checks coupled velocity relations and correction-aware scalar thermal relations.

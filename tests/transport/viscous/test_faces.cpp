@@ -120,12 +120,62 @@ void walls(const Exec&) {
     compare_wall(c, ph::Symmetry{}, true);
 }
 
+/// @brief A thin inclined layer can extrapolate a negative temperature at the outlet.
+void outlet_fallback(const Exec& exec) {
+    using namespace vt::detail;
+    const ph::Compressible model{gas, ph::PerfectGasCharacteristics{}};
+    const props::TransportProperties molecular{
+        props::SutherlandViscosity<R>{R{1}, R{400}, R{110}}, props::ConstantConductivity<R>{R{2}}};
+    Kokkos::View<int*, Exec::memory_space> passed("outlet fallback", 4);
+    Kokkos::parallel_for("test/viscous_outlet_fallback", Kokkos::RangePolicy<Exec>(exec, 0, 1),
+        KOKKOS_LAMBDA(int) {
+            krona::boundary::FaceContext<R> c;
+            c.nx = 1;
+            c.distance = static_cast<R>(0.00023);
+            c.ty = static_cast<R>(0.0000625);
+            const State<R> owner{1705, {1174, 0, 0}, 394};
+            const ph::PressureOutlet<R> outlet{1669, {}};
+            const Gradients<R> gradients{{0, 16000, 0}, {}, {}, {1, -80000000, 0}};
+
+            BoundaryFace<R> face;
+            if (!prepare_boundary(c, outlet, model, owner, gradients, molecular, R{0}, face)) return;
+            const auto flux = surface(face.data);
+            passed(0) = face.first_order && face.data.velocity.x == owner.velocity.x &&
+                face.data.material.molecular.dynamic_viscosity == molecular.template evaluate<R>(owner).dynamic_viscosity &&
+                flux.valid() && flux.value.outward_heat_flux == R{0} && flux.value.traction.y != R{0};
+            const vt::BoundaryLinearizationInput<R> input{c, owner, gradients, face};
+            const auto jacobian = vt::WallLinearization{}(input, outlet, model, molecular);
+            passed(1) = jacobian.valid;
+
+            // This mild correction would be admissible, but the probe must inherit the base order.
+            auto mild = gradients;
+            mild.temperature.y = -16000;
+            BoundaryFace<R> probe, reconstructed;
+            passed(2) = prepare_boundary(c, outlet, model, owner, mild, molecular, R{0}, probe, &face) &&
+                probe.first_order && probe.data.velocity.x == owner.velocity.x &&
+                prepare_boundary(c, outlet, model, owner, mild, molecular, R{0}, reconstructed) &&
+                !reconstructed.first_order && reconstructed.data.velocity.x == owner.velocity.x + R{1} &&
+                reconstructed.data.material.molecular.dynamic_viscosity != face.data.material.molecular.dynamic_viscosity;
+
+            auto reverse = owner;
+            reverse.velocity.x = -1;
+            passed(3) = !prepare_boundary(c, outlet, model, reverse, gradients, molecular, R{0}, face);
+        });
+    exec.fence("Viscous outlet fallback test complete");
+    const auto host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, passed);
+    test::check(host(0), "fallback uses owner properties and velocity with the prescribed heat flux and tangential shear");
+    test::check(host(1), "outlet Jacobian is valid after fallback");
+    test::check(host(2), "valid reconstruction is kept and probes inherit the accepted order");
+    test::check(host(3), "fallback cannot bypass the outlet backflow policy");
+}
+
 } // namespace viscous_test
 
 int main(int argc, char** argv) {
     using namespace viscous_test;
     const std::array cases{test::Case{"skew_face", skew_face}, test::Case{"walls", walls},
                            test::Case{"inner_jacobian", inner_jacobian},
+                           test::Case{"outlet_fallback", outlet_fallback},
                            test::Case{"rows", rows}, test::Case{"distributed", distributed}};
     return test::run(argc, argv, "transport.viscous", cases);
 }

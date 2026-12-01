@@ -34,7 +34,7 @@ struct FluxSample {
 
 } // namespace detail
 
-/// @brief Probes the boundary flux in p,u,v,w,T while keeping material and gradients fixed.
+/// @brief Probes the boundary flux in p,u,v,w,T with fixed material, gradients and reconstruction order.
 struct FiniteDifferenceBoundary {
     template<class R, class Condition, class Model, class Properties>
     KOKKOS_INLINE_FUNCTION BoundaryJacobian<R> operator()(const BoundaryLinearizationInput<R>& input,
@@ -45,7 +45,7 @@ struct FiniteDifferenceBoundary {
             const detail::State<R> owner{point[0], {point[1], point[2], point[3]}, point[4]};
             detail::BoundaryFace<R> face;
             if (!detail::prepare_boundary(input.context, condition, model, owner, input.gradients, properties,
-                                          material.bulk, face, &material)) return {};
+                                          material.bulk, face, &input.face)) return {};
             const auto result = detail::outward_flux(face.data);
             return {result.value, result.valid()};
         };
