@@ -1,0 +1,36 @@
+[flow.physics]
+gamma = 1.4
+gas_constant = 287.05
+
+[flow.initial]
+pressure = 1669.4394
+temperature = 385.71428571
+velocity = [1181.13, 0.0, 0.0]
+
+[flow.numerics]
+flux = "roe"
+reconstruction = "linear"
+limiter = "barth_jespersen"
+
+[flow.numerics.gradient]
+method = "least_squares_face"
+
+[flow.transport]
+enabled = true
+viscosity = "sutherland"
+conductivity = "constant_prandtl"
+prandtl = 0.72
+
+[flow.pseudo_time]
+cfl = 0.5
+relaxation = 1.0
+maximum_iterations = 15000
+relative_tolerance = 1e-6
+absolute_tolerance = 1e-8
+
+[flow.linear_solver]
+method = "GMRES"
+preconditioner = "RELAXATION"
+relative_tolerance = 1e-1
+maximum_iterations = 200
+restart_length = 40

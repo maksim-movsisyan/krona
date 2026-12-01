@@ -36,7 +36,7 @@ Pass a device-copyable molecular property model. In viscous mode its `evaluate<R
 
 | Option | Effect |
 | --- | --- |
-| `flux` | Selects HLLC, HLL, or Rusanov for the Euler residual. |
+| `flux` | Selects HLLC, HLL, Rusanov or Roe for the Euler residual. Roe requires a calorically perfect EOS with a public `gamma` member and `p = (gamma - 1)*rho*e`. |
 | `reconstruction` | Selects first order, linear, MUSCL kappa, or TVD. Higher-order profiles can use the Barth–Jespersen cell limiter. TVD also has its own slope-ratio limiter. |
 | `gradient` | Sets the cell gradient method and its geometry requirements. |
 | `pseudo_time` | Sets the CFL, update relaxation, residual tolerances, and maximum number of updates. |

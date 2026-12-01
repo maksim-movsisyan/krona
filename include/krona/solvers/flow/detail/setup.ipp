@@ -10,7 +10,7 @@ Solver<Exec, Real, Properties, EOS, Storage>::Solver(
     : exec_(exec), options_(checked(std::move(options))), mesh_(mesh), connectivity_(connectivity),
       conserved_(conserved), field_(primitives), eos_(eos), properties_(properties),
       euler_(eu::EulerPlan<Exec, Real>{host, mesh, connectivity, comm, exec},
-             eu::Thermodynamics<EOS>{eos}, detail::NumericalFlux{options_.flux}),
+             eu::Thermodynamics<EOS>{eos}, detail::make_numerical_flux<Real>(options_.flux, eos)),
       stencil_(mesh, connectivity), assembly_(host, comm, exec), matrix_(assembly_.pattern(), 5),
       rhs_(matrix_.distribution()), increment_(matrix_.distribution()), linear_(matrix_, options_.linear),
       residual_("flow_solver/residual", static_cast<std::size_t>(mesh.sizes.n_own), fields::FieldLocation::OwnCell, exec),
@@ -66,7 +66,7 @@ Options Solver<Exec, Real, Properties, EOS, Storage>::checked(Options options) {
                  "Steady flow: bulk viscosity must be finite, nonnegative and representable");
 
     const auto flux = options.flux;
-    mpi::require(flux == ct::Flux::Hllc || flux == ct::Flux::Hll || flux == ct::Flux::Rusanov,
+    mpi::require(flux == ct::Flux::Hllc || flux == ct::Flux::Hll || flux == ct::Flux::Rusanov || flux == ct::Flux::Roe,
                  "Steady flow: unknown numerical flux");
     const auto& reconstruction = options.reconstruction;
     using Method = ct::ReconstructionMethod;

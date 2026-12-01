@@ -36,7 +36,7 @@ Only `[flow.initial]` is required. The application reads the TOML files on rank 
 | --- | --- |
 | `[flow.initial]` | Supply positive `pressure` in Pa and `temperature` in K. `velocity` defaults to `[0, 0, 0]` in m/s. |
 | `[flow.physics]` | `gamma = 1.4`, `gas_constant = 287.05` J/(kg K). |
-| `[flow.numerics]` | `flux = "hllc"`. Also accepts `"hll"` and `"rusanov"`. See [reconstruction](#reconstruction). |
+| `[flow.numerics]` | `flux = "hllc"`. Also accepts `"hll"`, `"rusanov"` and `"roe"`. See [reconstruction](#reconstruction). |
 | `[flow.numerics.gradient]` | See [cell gradients](#cell-gradients). |
 | `[flow.transport]` | `enabled = false`. See [molecular transport](#molecular-transport). |
 | `[flow.pseudo_time]` | `cfl = 1.0`, `relaxation = 1.0`, `maximum_iterations = 200`, `relative_tolerance = 1e-8`, `absolute_tolerance = 1e-8`. The CFL must be positive and relaxation must be in `(0, 1]`. |

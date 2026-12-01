@@ -56,7 +56,7 @@ void read_numerics(Configuration& config, const toml::table& table, const TomlRe
                               "gradient"}, "flow.numerics");
     read_gradient(config.gradient, reader.table(table, "gradient"), reader);
     config.flux = reader.choice<Flux>(table, "flux", "hllc",
-        {{"hllc", Flux::Hllc}, {"hll", Flux::Hll}, {"rusanov", Flux::Rusanov}});
+        {{"hllc", Flux::Hllc}, {"hll", Flux::Hll}, {"rusanov", Flux::Rusanov}, {"roe", Flux::Roe}});
 
     using Method = ReconstructionMethod;
     auto& options = config.reconstruction;

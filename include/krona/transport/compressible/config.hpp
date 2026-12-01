@@ -11,7 +11,7 @@
 namespace krona::transport::compressible {
 
 /// @brief Selects the Riemann flux used in the convective residual.
-enum class Flux { Hllc, Hll, Rusanov };
+enum class Flux { Hllc, Hll, Rusanov, Roe };
 
 /// @brief Selects the formula used to reconstruct primitives between cells.
 enum class ReconstructionMethod { FirstOrder, Linear, MusclKappa, Tvd };

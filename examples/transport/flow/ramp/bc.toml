@@ -1,38 +1,15 @@
-# KRONA boundary-condition template
-# Edit before use: review types and uncomment/edit required parameters.
-# Import labels are hints, not complete physical boundary conditions.
-# Supported physical types: SYMMETRY, SLIP_WALL, ADIABATIC_WALL, ISOTHERMAL_WALL,
-# HEAT_FLUX_WALL, PRESSURE_OUTLET, TOTAL_CONDITIONS_INLET, VELOCITY_INLET,
-# SUPERSONIC_INLET, SUPERSONIC_OUTLET.
-# Total/supersonic inlets require a compressible model; use VELOCITY_INLET
-# for incompressible inflow. Isothermal and heat-flux walls require temperature.
-# Farfield and custom physical conditions cannot be selected by this parser.
-# Patches: 6
-# Global boundary faces: 107930
-# Labelled faces: 107930
-# Unlabelled faces: 0 (not represented by patch entries)
-
-# Additional scalars: add [boundary_condition.scalar.<field>] in EVERY patch entry.
-# Scalar types: FIXED_VALUE (value), NORMAL_GRADIENT (gradient),
-# FIXED_FLUX (flux), ZERO_GRADIENT (no parameter). Flux is positive outward.
-# For unlabelled faces, use [unlabelled.scalar.<field>]; physical conditions
-# use [unlabelled]. No condition is assigned automatically.
-# Do not add scalar.temperature when reading physical conditions: temperature
-# belongs to the physical model. Scalar-only runs may use scalar.temperature.
-# Keep physical parameters BEFORE nested scalar/backflow tables.
-
 [[boundary_condition]]
 patch_id = 0
 name = "in"
 family = ""
 source_type = "UserDefined"
 global_face_count = 120
-# TODO: set type to a supported physical condition and add its parameters,
-# or assign a custom condition through the C++ manager.
-# No physical type has been selected for this patch.
-# Optional additional scalar (repeat for each scalar; rename tracer as needed):
-# [boundary_condition.scalar.tracer]
-# type = "ZERO_GRADIENT"
+type = "SUPERSONIC_INLET"
+pressure = 1669.4394
+temperature = 385.71428571
+mach = 3.0
+direction = [1.0, 0.0, 0.0]
+
 
 [[boundary_condition]]
 patch_id = 1
@@ -40,12 +17,9 @@ name = "out"
 family = ""
 source_type = "UserDefined"
 global_face_count = 120
-# TODO: set type to a supported physical condition and add its parameters,
-# or assign a custom condition through the C++ manager.
-# No physical type has been selected for this patch.
-# Optional additional scalar (repeat for each scalar; rename tracer as needed):
-# [boundary_condition.scalar.tracer]
-# type = "ZERO_GRADIENT"
+type = "PRESSURE_OUTLET"
+pressure = 1669.4394
+
 
 [[boundary_condition]]
 patch_id = 2
@@ -53,12 +27,8 @@ name = "sym_in"
 family = ""
 source_type = "UserDefined"
 global_face_count = 15
-# TODO: set type to a supported physical condition and add its parameters,
-# or assign a custom condition through the C++ manager.
-# No physical type has been selected for this patch.
-# Optional additional scalar (repeat for each scalar; rename tracer as needed):
-# [boundary_condition.scalar.tracer]
-# type = "ZERO_GRADIENT"
+type = "SYMMETRY"
+
 
 [[boundary_condition]]
 patch_id = 3
@@ -66,12 +36,9 @@ name = "plate"
 family = ""
 source_type = "UserDefined"
 global_face_count = 430
-# TODO: set type to a supported physical condition and add its parameters,
-# or assign a custom condition through the C++ manager.
-# No physical type has been selected for this patch.
-# Optional additional scalar (repeat for each scalar; rename tracer as needed):
-# [boundary_condition.scalar.tracer]
-# type = "ZERO_GRADIENT"
+type = "ISOTHERMAL_WALL"
+temperature = 300.0
+
 
 [[boundary_condition]]
 patch_id = 4
@@ -79,12 +46,12 @@ name = "up"
 family = ""
 source_type = "UserDefined"
 global_face_count = 445
-# TODO: set type to a supported physical condition and add its parameters,
-# or assign a custom condition through the C++ manager.
-# No physical type has been selected for this patch.
-# Optional additional scalar (repeat for each scalar; rename tracer as needed):
-# [boundary_condition.scalar.tracer]
-# type = "ZERO_GRADIENT"
+type = "FAR_FIELD"
+pressure = 1669.4394
+temperature = 385.71428571
+mach = 3.0
+direction = [1.0, 0.0, 0.0]
+
 
 [[boundary_condition]]
 patch_id = 5
@@ -92,10 +59,5 @@ name = "symmetry"
 family = ""
 source_type = "UserDefined"
 global_face_count = 106800
-# TODO: set type to a supported physical condition and add its parameters,
-# or assign a custom condition through the C++ manager.
-# No physical type has been selected for this patch.
-# Optional additional scalar (repeat for each scalar; rename tracer as needed):
-# [boundary_condition.scalar.tracer]
-# type = "ZERO_GRADIENT"
+type = "SYMMETRY"
 

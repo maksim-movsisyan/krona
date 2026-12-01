@@ -8,7 +8,7 @@ temperature = 107.0
 velocity = [622.52, 0.0, 0.0]
 
 [flow.numerics]
-flux = "hllc"
+flux = "roe"
 reconstruction = "linear"
 limiter = "barth_jespersen"
 
@@ -24,7 +24,7 @@ prandtl = 0.72
 [flow.pseudo_time]
 cfl = 15.0
 relaxation = 1.0
-maximum_iterations = 2500
+maximum_iterations = 6000
 relative_tolerance = 1e-6
 absolute_tolerance = 1e-8
 

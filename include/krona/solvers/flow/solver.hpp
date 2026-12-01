@@ -49,7 +49,7 @@ class Solver {
     using Connectivity = mesh::device::AuxConnectivityView<Space>;
     using Geometry = mesh::device::AuxGeometryView<Space>;
     using Matrix = linalg::BsrMatrix<SolverReal, Exec>;
-    using Euler = eu::EulerOperator<eu::Thermodynamics<EOS>, detail::NumericalFlux, Exec, Real>;
+    using Euler = eu::EulerOperator<eu::Thermodynamics<EOS>, detail::NumericalFlux<Real>, Exec, Real>;
     using Viscous = vi::ViscousOperator<Exec, Real, Properties, EOS>;
 
     // A pack's type depends on the component descriptors, regardless of the input field layout.
