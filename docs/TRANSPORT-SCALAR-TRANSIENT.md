@@ -142,6 +142,7 @@ instance `exec`.
 ```cpp
 #include <krona/transport/scalar/transient/accepted_history.hpp>
 #include <krona/transport/scalar/transient/operator.hpp>
+#include <krona/linalg/face_assembly.hpp>
 #include <krona/transport/scalar/assembly.hpp>
 #include <krona/transport/scalar/source.hpp>
 #include <krona/linalg/solver.hpp>
@@ -169,7 +170,7 @@ linalg::FaceAssemblyPlan<Exec> assembly(host, comm, exec);
 linalg::CsrMatrix<SolverReal, Exec> matrix(assembly.pattern());
 linalg::Vector<SolverReal, Exec> rhs(matrix.distribution()), x(matrix.distribution());
 linalg::SolverOptions linear_options;
-linear_options.preconditioner.type = "RELAXATION";
+linear_options.preconditioner = "RELAXATION";
 linalg::Solver<decltype(matrix)> linear(matrix, linear_options);
 Real time = 0, previous_dt = 0;
 

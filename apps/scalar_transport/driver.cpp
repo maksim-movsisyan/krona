@@ -8,13 +8,13 @@
 #include <krona/fields/field_storage.hpp>
 #include <krona/io/solver_mesh/hdf5_reader.hpp>
 #include <krona/io/vtu/vtu.hpp>
+#include <krona/linalg/runtime.hpp>
 #include <krona/mesh/device/aux_storage.hpp>
 #include <krona/mesh/device/mesh_storage.hpp>
 #include <krona/solvers/scalar/solver.hpp>
 #include <krona/toml_config/file.hpp>
 #include <krona/transport/diffusion/isotropic.hpp>
 
-#include <Tpetra_Core.hpp>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -80,7 +80,7 @@ void write_pvd(const std::filesystem::path& directory,
 linalg::SolverOptions solver_options(const ts::LinearOptions& input) {
     linalg::SolverOptions options;
     options.method = input.method;
-    options.preconditioner.type = input.preconditioner;
+    options.preconditioner = input.preconditioner;
     options.relative_tolerance = input.relative_tolerance;
     options.absolute_tolerance = input.absolute_tolerance;
     options.maximum_iterations = input.maximum_iterations;
@@ -292,7 +292,7 @@ int run(int argc, char* const* argv, mpi::CommView comm) noexcept {
         }
         broadcast_options(parsed.options, comm);
 
-        const Tpetra::ScopeGuard runtime(nullptr, nullptr, comm.native());
+        const linalg::Runtime runtime(comm);
         return mpi::guarded([&] { return solve(parsed.options, comm); });
     });
 }

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <krona/linalg/types.hpp>
+#include <krona/mpi/error.hpp>
+
 #include <utility>
 
 namespace krona::linalg::detail {

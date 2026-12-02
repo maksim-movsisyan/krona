@@ -1,14 +1,35 @@
+if(NOT MPIEXEC_EXECUTABLE)
+    message(FATAL_ERROR "Linalg tests require an MPI launcher")
+endif()
+
+add_executable(krona_test_linalg_graph test_graph.cpp)
+target_link_libraries(krona_test_linalg_graph PRIVATE krona_test_support krona::linalg_graph)
+foreach(ranks IN ITEMS 1 2 3)
+    set(case mesh_adapter)
+    if(ranks GREATER 1)
+        string(APPEND case "_mpi${ranks}")
+    endif()
+    add_test(NAME "linalg.${case}" COMMAND "${MPIEXEC_EXECUTABLE}" "${MPIEXEC_NUMPROC_FLAG}" "${ranks}"
+        ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:krona_test_linalg_graph>" ${MPIEXEC_POSTFLAGS})
+    set_tests_properties("linalg.${case}" PROPERTIES LABELS "linalg;mpi" PROCESSORS "${ranks}"
+        TIMEOUT 60 RUN_SERIAL TRUE ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
+endforeach()
+
 if(NOT KRONA_ENABLE_TRILINOS)
     return()
 endif()
 
-# The common harness owns MPI/Kokkos; each case adds a scoped Tpetra initialization.
+# The common harness owns MPI/Kokkos; each case adds the algebra runtime.
 add_executable(krona_test_linalg test_linalg.cpp)
 target_link_libraries(krona_test_linalg PRIVATE krona_test_support krona::linalg)
 
-if(NOT MPIEXEC_EXECUTABLE)
-    message(FATAL_ERROR "Linalg tests require an MPI launcher")
-endif()
+# The application startup path lets the algebra runtime own Kokkos.
+add_executable(krona_test_linalg_runtime test_runtime.cpp)
+target_link_libraries(krona_test_linalg_runtime PRIVATE krona_test_support krona::linalg)
+add_test(NAME linalg.runtime_ownership COMMAND "${MPIEXEC_EXECUTABLE}" "${MPIEXEC_NUMPROC_FLAG}" 2
+    ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:krona_test_linalg_runtime>" ${MPIEXEC_POSTFLAGS})
+set_tests_properties(linalg.runtime_ownership PROPERTIES LABELS "linalg;mpi" PROCESSORS 2
+    TIMEOUT 60 RUN_SERIAL TRUE ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
 
 # Register a positive case, or the whole positive suite, with the requested MPI size.
 function(krona_add_linalg_test name ranks)
@@ -25,7 +46,7 @@ endfunction()
 
 # A small first case isolates MPI/Kokkos/Tpetra startup from numerical work.
 set(cases initialization mapping stopping verification bsr_verification blocking_transfers empty minres_indefinite fields_left fields_right
-    mesh_adapter precision_bridge gmres fgmres bicgstab cg minres ifpack amg amg_reuse
+    precision_bridge gmres fgmres bicgstab cg minres ifpack amg amg_reuse
     mixed_precision float_solver bsr_mapping bsr_solvers bsr_ifpack bsr_amg bsr_amg_reuse
     bsr_mixed_precision bsr_empty bsr_factory multiple_fields_left multiple_fields_right)
 foreach(case IN LISTS cases)

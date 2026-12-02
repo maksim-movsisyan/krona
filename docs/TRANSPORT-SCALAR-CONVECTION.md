@@ -46,7 +46,7 @@ For a rate per unit volume, divide the integrated residual by $V_K$. The default
 | `Reconstruction` / `make_reconstruction` | Adapts one component of reconstruction data to convection. |
 | `AssemblyStatus<Exec>` | Collects device diagnostics for one additive assembly batch. |
 
-The `krona::transport_scalar_convection` target needs mesh-device, scalar-boundary, reconstruction, fields and MPI support; it does not depend on Trilinos. The optional `assembly.hpp` adapter and algebra solve require linear algebra. Convection and diffusion keep separate plans: convection does not need diffusion distances or interpolation metrics.
+The `krona::transport_scalar_convection` target needs mesh-device, scalar-boundary, reconstruction, fields and MPI support; it does not depend on Trilinos. The `assembly.hpp` helper accepts caller-supplied matrix, vector and assembly plan objects. Link `krona::linalg` explicitly when using KRONA matrices or solving the assembled system. Convection and diffusion keep separate plans: convection does not need diffusion distances or interpolation metrics.
 
 ## 3. Prepare the mesh and boundary conditions
 
@@ -151,6 +151,7 @@ The same split is available for system assembly and correction-only updates. Use
 ## 6. Assemble and solve
 
 ```cpp
+#include <krona/linalg/face_assembly.hpp>
 #include <krona/transport/scalar/assembly.hpp>
 #include <krona/linalg/solver.hpp>
 
@@ -174,7 +175,7 @@ x.copy_from_component(q, exec); // Copies the owned initial guess and waits.
 linalg::SolverOptions options;
 options.method = "GMRES";
 options.relative_tolerance = 1e-6;
-options.preconditioner.type = "RELAXATION";
+options.preconditioner = "RELAXATION";
 linalg::Solver<decltype(matrix)> linear(matrix, options);
 const auto solved = linear.solve(rhs, x);
 if (solved.converged)

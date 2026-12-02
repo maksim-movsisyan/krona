@@ -1,11 +1,10 @@
 #pragma once
 
-#include <krona/mpi/communicator.hpp>
-#include <krona/linalg/csr_pattern.hpp>
+#include <krona/linalg/csr_input.hpp>
 #include <krona/mesh/host/mesh_part.hpp>
+#include <krona/mpi/communicator.hpp>
 
 #include <span>
-
 
 namespace krona::linalg {
 

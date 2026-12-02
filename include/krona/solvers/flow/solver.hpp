@@ -5,6 +5,8 @@
 #include <krona/fields/pack.hpp>
 #include <krona/halo/exchange.hpp>
 #include <krona/linalg/bsr_matrix.hpp>
+#include <krona/linalg/face_assembly.hpp>
+#include <krona/linalg/solver.hpp>
 #include <krona/numerics/gradient/gradient_operator.hpp>
 #include <krona/numerics/reconstruction/stencil_data.hpp>
 #include <krona/solvers/flow/detail/flux.hpp>

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <krona/linalg/csr_input.hpp>
+#include <krona/linalg/detail/local_count.hpp>
 #include <krona/linalg/distribution.hpp>
 
 #include <algorithm>
@@ -8,12 +10,6 @@
 #include <vector>
 
 namespace krona::linalg {
-
-/// @brief Host CSR input in owned-row order, with global column IDs.
-struct CsrInput {
-    std::vector<std::size_t> row_offsets;   ///< Start of each owned row, plus the end of the last row.
-    std::vector<GlobalOrdinal> column_gids; ///< Column global IDs in input order, including remote global IDs.
-};
 
 /// @brief Shares a finalized Tpetra::CrsGraph and, optionally, the input-to-native entry map.
 /// @tparam Exec Kokkos execution space used by the graph and the device entry map.
@@ -94,24 +90,11 @@ public:
 
             // Finalization can reorder entries. Find where each original input slot ended up
             // by looking up its local column ID in the finalized, sorted row.
-            const auto native_graph = graph_->getLocalGraphHost();
+            const auto find_entry = host_entry_lookup();
             std::vector<std::size_t> permutation(column_gids.size());
             for (std::size_t row = 0; row < rows; ++row) {
-                const auto begin = native_graph.row_map(row), end = native_graph.row_map(row+1);
-                for (std::size_t input = row_offsets[row]; input < row_offsets[row+1]; ++input) {
-                    const auto local = graph_->getColMap()->getLocalElement(column_gids[input]);
-                    mpi::require(local != Teuchos::OrdinalTraits<LocalOrdinal>::invalid(),
-                                 "Linalg: column is absent from the finalized column map");
-                    auto pos = begin, upper = end;
-                    while (pos < upper) {
-                        const auto middle = pos+(upper-pos)/2;
-                        if (native_graph.entries(middle) < local) pos = middle+1;
-                        else upper = middle;
-                    }
-                    mpi::require(pos < end && native_graph.entries(pos) == local,
-                                 "Linalg: CSR entry disappeared during graph finalization");
-                    permutation[input] = pos;
-                }
+                for (std::size_t input = row_offsets[row]; input < row_offsets[row+1]; ++input)
+                    permutation[input] = find_entry(row, column_gids[input]);
             }
             Kokkos::View<std::size_t*, typename Exec::memory_space> device(
                 Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, std::string("linalg/input_to_entry")), permutation.size());
@@ -130,6 +113,36 @@ public:
     [[nodiscard]] std::size_t local_nonzeros() const noexcept { return nonzeros_; }
     [[nodiscard]] bool has_input_mapping() const noexcept { return has_input_mapping_; }
     [[nodiscard]] const Distribution<Exec>& distribution() const noexcept { return distribution_; }
+
+    /// @brief Checks whether both patterns share the same graph and coefficient slot order.
+    [[nodiscard]] bool shares_graph(const CsrPattern& other) const noexcept {
+        return graph_.getRawPtr() == other.graph_.getRawPtr();
+    }
+
+    /// @brief Returns a host lookup from (owned row, global column) to a native entry slot.
+    /// @details The lookup borrows the graph and requires an existing row and column pair.
+    [[nodiscard]] auto host_entry_lookup() const {
+        const auto graph = graph_->getLocalGraphHost();
+        const auto* columns = graph_->getColMap().getRawPtr();
+        const auto rows = distribution_.local_size();
+        return [graph, columns, rows](std::size_t row, GlobalOrdinal gid) {
+            mpi::require(row < rows, "Linalg: entry lookup row is not owned");
+            const auto column = columns->getLocalElement(gid);
+            mpi::require(column != Teuchos::OrdinalTraits<LocalOrdinal>::invalid(),
+                         "Linalg: column is absent from the finalized column map");
+            auto begin = graph.row_map(row), end = graph.row_map(row+1);
+            const auto limit = end;
+            while (begin < end) {
+                const auto middle = begin+(end-begin)/2;
+                if (graph.entries(middle) < column) begin = middle+1;
+                else end = middle;
+            }
+            mpi::require(begin < limit && graph.entries(begin) == column,
+                         "Linalg: missing entry in finalized CSR row");
+            return static_cast<std::size_t>(begin);
+        };
+    }
+
     [[nodiscard]] const Teuchos::RCP<const graph_type>& native() const noexcept { return graph_; }
     /// @brief Returns a managed device view mapping an input slot to its native graph entry.
     [[nodiscard]] permutation_type input_to_entry() const {

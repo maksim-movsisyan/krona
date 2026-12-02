@@ -1,6 +1,9 @@
 #pragma once
 
 #include <krona/linalg/preconditioner.hpp>
+#include <krona/linalg/solve_result.hpp>
+#include <krona/linalg/solver_options.hpp>
+#include <krona/linalg/trilinos/solver_parameters.hpp>
 
 #include <BelosTpetraAdapter.hpp>
 #include <BelosSolverFactory_Tpetra.hpp>
@@ -12,43 +15,6 @@
 #include <utility>
 
 namespace krona::linalg {
-
-/// @brief Selects left preconditioning (M^-1 A) or right preconditioning (A M^-1) in Belos.
-enum class PreconditioningSide { Automatic, Left, Right };
-
-/// @brief Common stopping controls and backend options for a distributed Belos solve.
-struct SolverOptions {
-    // Use a native Belos solver name. FGMRES is an alias for FLEXIBLE GMRES.
-    std::string method = "GMRES";
-    // Unset chooses 1e-5 for float or 1e-10 for double, using the actual Solver scalar.
-    std::optional<double> relative_tolerance;
-    double absolute_tolerance = 0;
-    // Recompute b-Ax after Belos; when enabled its norm determines converged.
-    // Initial residual computation/scaling is required in both modes.
-    bool verify_residual = false;
-    int maximum_iterations = 500;
-    int restart_length = 50;
-    PreconditioningSide side = PreconditioningSide::Automatic;
-    Teuchos::ParameterList solver_parameters;
-    PreconditionerOptions preconditioner;
-};
-
-/// @brief Records Belos status separately from an independently measured residual when available.
-struct SolveResult {
-    // Belos status after iteration, unless verify_residual requests the true-residual test.
-    // Early exits use the already-computed initial residual.
-    bool converged = false;
-    bool residual_checked = false;
-    bool krylov_converged = false;
-    bool iterations_started = false;
-    int iterations = 0;
-    // Final true-residual metrics are unavailable (NaN) unless residual_checked.
-    double residual_norm = std::numeric_limits<double>::quiet_NaN();
-    double initial_residual_norm = 0;
-    double rhs_norm = 0;
-    double relative_residual = std::numeric_limits<double>::quiet_NaN();
-    double residual_threshold = 0;
-};
 
 /// @brief Connects a KRONA matrix and vectors to a Belos linear problem and Krylov solver.
 /// @tparam Matrix KRONA CSR or BSR matrix type. Its scalar type is the precision Belos uses.
@@ -69,10 +35,18 @@ public:
     using preconditioner_type = Preconditioner<Matrix, PrecScalar>;
     using manager_type = Belos::SolverManager<Scalar, MV, OP>;
 
+    /// @brief Constructs the solver for a reusable matrix.
+    /// @param matrix Borrowed matrix with the graph and coefficient storage for each solve.
+    /// @param options Method, preconditioner name and stopping policy.
+    /// @param backend_parameters Optional native Belos and preconditioner parameters.
+    /// @param custom_factory Optional factory overriding the named preconditioner.
     explicit Solver(const Matrix& matrix, SolverOptions options = {},
+                    trilinos::SolverParameters backend_parameters = {},
                     typename preconditioner_type::Factory custom_factory = {})
-        : matrix_(matrix), options_(std::move(options)),
-          preconditioner_(matrix, options_.preconditioner, std::move(custom_factory)) {
+        : matrix_(matrix), options_(std::move(options)), solver_parameters_(std::move(backend_parameters.solver)),
+          preconditioner_(matrix,
+              PreconditionerOptions{options_.preconditioner, std::move(backend_parameters.preconditioner)},
+              std::move(custom_factory)) {
         mpi::guarded([&] {
             relative_tolerance_ = options_.relative_tolerance.value_or(std::is_same_v<Scalar, float> ? 1.0e-5 : 1.0e-10);
             mpi::require(std::isfinite(relative_tolerance_) && relative_tolerance_ >= 0 && relative_tolerance_ < 1 &&
@@ -80,7 +54,7 @@ public:
                 (relative_tolerance_ > 0 || options_.absolute_tolerance > 0) &&
                 options_.maximum_iterations >= 0,
                 "Linalg: invalid solver tolerances or iteration limits");
-            auto parameters = Teuchos::rcp(new Teuchos::ParameterList(options_.solver_parameters));
+            auto parameters = Teuchos::rcp(new Teuchos::ParameterList(solver_parameters_));
             Belos::SolverFactory<Scalar, MV, OP> factory;
             method_ = detail::upper_name(options_.method);
             if (method_ == "FGMRES") method_ = "FLEXIBLE GMRES";
@@ -88,7 +62,7 @@ public:
             const auto valid = manager_->getValidParameters();
             mpi::require(valid->isParameter("Convergence Tolerance") && valid->isParameter("Maximum Iterations"),
                          "Linalg: selected Belos manager does not expose the common stopping controls");
-            mpi::require(!valid->isParameter("Num Blocks") || options_.solver_parameters.isParameter("Num Blocks") ||
+            mpi::require(!valid->isParameter("Num Blocks") || solver_parameters_.isParameter("Num Blocks") ||
                          options_.restart_length > 0, "Linalg: nonpositive Krylov restart length");
             // Keep one problem and manager so later solves can bind new vectors to the same operator.
             problem_ = Teuchos::rcp(new Problem);
@@ -218,11 +192,11 @@ private:
             // CG/BICGSTAB give the legacy name priority when both names occur.
             if (valid->isParameter("Residual Scaling")) parameters->set("Residual Scaling", "None");
             if (valid->isParameter("Explicit Residual Scaling")) parameters->set("Explicit Residual Scaling", "None");
-            if (valid->isParameter("Num Blocks") && !options_.solver_parameters.isParameter("Num Blocks"))
+            if (valid->isParameter("Num Blocks") && !solver_parameters_.isParameter("Num Blocks"))
                 parameters->set("Num Blocks", options_.restart_length);
             // Allow enough restart cycles to reach the common iteration limit.
             if (valid->isParameter("Maximum Restarts") && valid->isParameter("Num Blocks") &&
-                !options_.solver_parameters.isParameter("Maximum Restarts")) {
+                !solver_parameters_.isParameter("Maximum Restarts")) {
                 const int length = parameters->get<int>("Num Blocks");
                 mpi::require(length > 0, "Linalg: nonpositive Krylov restart length");
                 parameters->set("Maximum Restarts", options_.maximum_iterations/length +
@@ -242,6 +216,7 @@ private:
 
     const Matrix& matrix_;
     SolverOptions options_;
+    Teuchos::ParameterList solver_parameters_;
     preconditioner_type preconditioner_;
     Teuchos::RCP<Problem> problem_;
     Teuchos::RCP<manager_type> manager_;

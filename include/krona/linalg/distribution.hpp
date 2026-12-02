@@ -1,5 +1,6 @@
 #pragma once
 
+#include <krona/linalg/detail/local_count.hpp>
 #include <krona/linalg/types.hpp>
 #include <krona/mpi/communicator.hpp>
 #include <Teuchos_CommHelpers.hpp>
@@ -53,6 +54,10 @@ public:
     [[nodiscard]] GlobalOrdinal global_id(LocalOrdinal row) const {
         mpi::require(row >= 0 && static_cast<std::size_t>(row) < local_size(), "Linalg: invalid owned row");
         return map_->getGlobalElement(row);
+    }
+    /// @brief Checks whether both distributions share the same owned map.
+    [[nodiscard]] bool shares_map(const Distribution& other) const noexcept {
+        return map_.getRawPtr() == other.map_.getRawPtr();
     }
     [[nodiscard]] const Teuchos::RCP<const map_type>& native() const noexcept { return map_; }
 

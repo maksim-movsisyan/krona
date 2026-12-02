@@ -242,13 +242,15 @@ Inner-only validation requires primitive storage for all real cells. The default
 
 ## 7. Compact implicit assembly
 
-Initialize Tpetra on the assembly communicator before constructing the native graph. Use the full Euler residual on the right-hand side and solve for the conservative density increment
+Link `krona::linalg` and construct a `linalg::Runtime` on the assembly communicator before building the graph. Use the full Euler residual on the right-hand side and solve for the conservative density increment
 $\delta U=(\delta\rho,\delta(\rho u),\delta(\rho v),\delta(\rho w),\delta(\rho E))$.
 The matrix methods add the Jacobian of the **outward flux sum**, with sign opposite to the derivative of the residual. Add the physical or pseudo-time diagonal separately when the integration method calls for it.
 
 ```cpp
-#include <krona/transport/block_assembly.hpp>
+#include <krona/linalg/bsr_matrix.hpp>
+#include <krona/linalg/face_assembly.hpp>
 #include <krona/linalg/field_transfer.hpp>
+#include <krona/transport/block_assembly.hpp>
 
 // Set up once, with the same host cell/face numbering as EulerPlan.
 const linalg::FaceAssemblyPlan assembly(host, comm, exec);

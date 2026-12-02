@@ -1,26 +1,29 @@
 #pragma once
 
-#include <krona/linalg/csr_matrix.hpp>
-#include <krona/linalg/face_assembly.hpp>
+#include <krona/mpi/error.hpp>
 #include <krona/transport/scalar/system_view.hpp>
+
+#include <cstddef>
 
 namespace krona::transport::scalar {
 
 /// @brief Opens native read-write views for additive scalar assembly.
 /// Native access may synchronize host changes. The caller initializes new targets and commits both wrappers.
 /// @tparam Matrix KRONA CSR or BSR matrix storing the coefficients.
+/// @tparam Vector Owned RHS with cell components stored together.
+/// @tparam Assembly Plan exposing the graph and the corresponding entry map.
 /// @tparam Exec Kokkos execution space used for the native views and assembly submissions.
 /// @param matrix Matrix that shares its graph with assembly.
 /// @param rhs Right-hand side on the matrix's point distribution.
 /// @param assembly Entry map with the same local cell and face numbering as the spatial operator.
 /// @param exec Execution instance on which the views will be used.
 /// @param component Equation and variable selected within each BSR block. Use zero for CSR.
-template<class Matrix, class Exec = typename Matrix::execution_space>
-[[nodiscard]] auto make_system_view(Matrix& matrix, linalg::Vector<typename Matrix::scalar_type, Exec>& rhs,
-    const linalg::FaceAssemblyPlan<Exec>& assembly, const Exec& exec = {}, linalg::LocalOrdinal component = 0) {
-    mpi::require(matrix.pattern().native().getRawPtr() == assembly.pattern().native().getRawPtr(),
+template<class Matrix, class Vector, class Assembly, class Exec = typename Matrix::execution_space>
+[[nodiscard]] auto make_system_view(Matrix& matrix, Vector& rhs, const Assembly& assembly,
+                                    const Exec& exec = {}, int component = 0) {
+    mpi::require(matrix.pattern().shares_graph(assembly.pattern()),
                  "Scalar transport: matrix must share the face assembly graph");
-    mpi::require(rhs.distribution().native().getRawPtr() == matrix.distribution().native().getRawPtr(),
+    mpi::require(rhs.distribution().shares_map(matrix.distribution()),
                  "Scalar transport: RHS must share the matrix distribution");
     const auto width = matrix.block_size();
     mpi::require(component >= 0 && component < width, "Scalar transport: invalid block component");
@@ -40,8 +43,7 @@ template<class Matrix, class Exec = typename Matrix::execution_space>
     auto* pointer = count == 0 ? native_rhs.data() : native_rhs.data()+static_cast<std::size_t>(component)*native_rhs.stride(0);
     const Rhs component_rhs(pointer,
         Kokkos::LayoutStride(count, static_cast<std::size_t>(width)*native_rhs.stride(0)));
-    return SystemView<decltype(values), Rhs, typename linalg::FaceAssemblyPlan<Exec>::entry_map_type>{
-        values, component_rhs, assembly.entry_map()};
+    return SystemView{values, component_rhs, assembly.entry_map()};
 }
 
 } // namespace krona::transport::scalar

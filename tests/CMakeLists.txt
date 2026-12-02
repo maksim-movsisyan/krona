@@ -16,9 +16,7 @@ add_subdirectory(thermodynamics)
 add_subdirectory(mesh)
 add_subdirectory(fields)
 add_subdirectory(halo)
-if(KRONA_ENABLE_TRILINOS)
-    add_subdirectory(linalg)
-endif() 
+add_subdirectory(linalg)
 
 add_subdirectory(numerics)
 

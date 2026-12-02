@@ -4,7 +4,9 @@
 #include <krona/flow/flux.hpp>
 #include <krona/flow/state_jacobian.hpp>
 #include <krona/transport/block_assembly.hpp>
-#include <Tpetra_Core.hpp>
+#include <krona/linalg/bsr_matrix.hpp>
+#include <krona/linalg/face_assembly.hpp>
+#include <krona/linalg/runtime.hpp>
 
 namespace {
 using namespace euler_test;
@@ -246,7 +248,7 @@ void boundary_blocks(const Exec& exec, Grid& grid)
 void jacobian(const Exec& exec)
 {
     const auto comm = krona::mpi::CommView::world();
-    Tpetra::ScopeGuard tpetra(nullptr, nullptr, comm.native());
+    const la::Runtime runtime(comm);
     check(comm.size() <= 2, "Jacobian fixture supports up to two ranks");
     state_derivatives();
     Grid grid(comm, exec, 2 * comm.rank(), 2, 2 * comm.size(), false, 1.25, 1.5, true);

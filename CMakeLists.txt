@@ -651,12 +651,19 @@ krona_interface(halo krona::execution krona::mpi krona::mesh_device krona::field
     #======================
     #=== LINEAR ALGEBRA ===
     #======================
+add_library(krona_linalg_graph STATIC src/linalg/mesh_adapter.cpp)
+add_library(krona::linalg_graph ALIAS krona_linalg_graph)
+krona_public_headers(krona_linalg_graph PUBLIC)
+target_link_libraries(krona_linalg_graph
+    PUBLIC krona::mesh_types krona::execution krona::mpi
+    PRIVATE krona::warnings)
+
 if(KRONA_ENABLE_TRILINOS)
-    add_library(krona_linalg STATIC src/linalg/mesh_adapter.cpp)
+    add_library(krona_linalg STATIC src/linalg/trilinos/runtime.cpp)
     add_library(krona::linalg ALIAS krona_linalg)
     krona_public_headers(krona_linalg PUBLIC)
     target_link_libraries(krona_linalg
-        PUBLIC krona::execution krona::mpi krona::fields krona::linear_algebra
+        PUBLIC krona::linalg_graph krona::fields krona::linear_algebra
         PRIVATE krona::warnings)
 endif()
 
@@ -729,12 +736,6 @@ krona_interface(transport_scalar krona::transport_scalar_config krona::transport
                 krona::transport_scalar_convection krona::transport_scalar_transient
                 krona::mesh_device krona::fields krona::boundary_scalar krona::halo krona::mpi)
 
-# The optional assembly.hpp adapter uses the native linear algebra backend.
-if(KRONA_ENABLE_TRILINOS)
-    target_link_libraries(krona_transport_scalar INTERFACE krona::linalg)
-endif()
-
-
     #========================= 
     #=== VISCOUS TRANSPORT ===
     #=========================
@@ -744,9 +745,6 @@ krona_interface(transport_viscous krona::viscous krona::boundary_physical krona:
     #=== TRANSPORT EULER ===
     #=======================
 krona_interface(transport_euler krona::boundary_physical krona::riemann krona::reconstruction_mesh)
-if(KRONA_ENABLE_TRILINOS)
-    target_link_libraries(krona_transport_euler INTERFACE krona::linalg)
-endif()
 
     #================================
     #=== COMPRESSIBLE FLOW CONFIG ===

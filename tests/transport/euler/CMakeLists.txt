@@ -35,7 +35,7 @@ endforeach()
 
 if(KRONA_ENABLE_TRILINOS)
     add_executable(krona_test_euler_jacobian test_jacobian.cpp)
-    target_link_libraries(krona_test_euler_jacobian PRIVATE krona_test_support krona::transport_euler)
+    target_link_libraries(krona_test_euler_jacobian PRIVATE krona_test_support krona::transport_euler krona::linalg)
     foreach(ranks IN ITEMS 1 2)
         add_test(NAME "transport.euler.jacobian_mpi${ranks}" COMMAND "${MPIEXEC_EXECUTABLE}" "${MPIEXEC_NUMPROC_FLAG}" "${ranks}"
             ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:krona_test_euler_jacobian>" ${MPIEXEC_POSTFLAGS})

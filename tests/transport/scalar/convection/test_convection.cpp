@@ -8,6 +8,9 @@
 #include <krona/transport/scalar/source/operator.hpp>
 #include <krona/mpi/collectives.hpp>
 #include <krona/linalg/bsr_matrix.hpp>
+#include <krona/linalg/csr_matrix.hpp>
+#include <krona/linalg/face_assembly.hpp>
+#include <krona/linalg/runtime.hpp>
 #include <krona/linalg/solver.hpp>
 #include <krona/fields/field_storage.hpp>
 #include <krona/mesh/device/mesh_storage.hpp>
@@ -676,7 +679,7 @@ void frozen_system(const Exec& exec)
     const auto revision=matrix.revision();
     Kokkos::View<double*,Space> base_rhs("base combined RHS",f.host.n_own);
     Kokkos::deep_copy(exec,base_rhs,Kokkos::subview(rhs.read(exec),Kokkos::ALL(),0));rhs.commit();
-    linalg::SolverOptions options;options.method="GMRES";options.relative_tolerance=1e-12;options.preconditioner.type="RELAXATION";
+    linalg::SolverOptions options;options.method="GMRES";options.relative_tolerance=1e-12;options.preconditioner="RELAXATION";
 
     // This fixture deliberately uses double algebra; vary transport compute precision independently.
     linalg::Solver<decltype(matrix),double> linear_solver(matrix,options);
@@ -829,7 +832,7 @@ template<auto Function>
 void with_tpetra(const Exec& exec)
 {
     mpi::guarded([&] {
-        Tpetra::ScopeGuard tpetra(nullptr,nullptr,mpi::CommView::world().native());
+        const linalg::Runtime runtime(mpi::CommView::world());
         test::complete(exec,[&] { Function(exec); });
     });
 }

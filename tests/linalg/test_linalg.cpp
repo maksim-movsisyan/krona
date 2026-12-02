@@ -1,8 +1,8 @@
 #include "common/test_support.hpp"
 
+#include <krona/linalg/runtime.hpp>
 #include <krona/linalg/solver.hpp>
 #include <krona/linalg/field_transfer.hpp>
-#include <krona/linalg/mesh_adapter.hpp>
 
 #include <algorithm>
 #include <array>
@@ -192,26 +192,27 @@ void solve_case(const std::string& method, const std::string& preconditioner, bo
     solution.fill(S(0.25));
     SolverOptions options; options.verify_residual = true;
     options.method = method;
-    options.preconditioner.type = preconditioner;
+    options.preconditioner = preconditioner;
+    trilinos::SolverParameters parameters;
     options.relative_tolerance = std::is_same_v<S, float> ? 3e-5 : 1e-10;
     if constexpr (std::is_same_v<S, float>) options.relative_tolerance.reset();
     options.restart_length = 5;
     options.maximum_iterations = 300;
     if (preconditioner == "SCHWARZ") {
-        options.preconditioner.parameters.set("schwarz: overlap level", 0);
-        options.preconditioner.parameters.set("inner preconditioner name", "RILUK");
-        options.preconditioner.parameters.sublist("inner preconditioner parameters").set("fact: iluk level-of-fill", 1);
+        parameters.preconditioner.set("schwarz: overlap level", 0);
+        parameters.preconditioner.set("inner preconditioner name", "RILUK");
+        parameters.preconditioner.sublist("inner preconditioner parameters").set("fact: iluk level-of-fill", 1);
     }
     if (preconditioner == "AMG") {
-        options.preconditioner.parameters.set("coarse: max size", 4);
-        options.preconditioner.parameters.set("coarse: type", "RELAXATION");
-        options.preconditioner.parameters.sublist("coarse: params").set("relaxation: type", "Jacobi");
-        options.preconditioner.parameters.sublist("coarse: params").set("relaxation: sweeps", 5);
-        if (reuse) options.preconditioner.parameters.set("reuse: type", "full");
+        parameters.preconditioner.set("coarse: max size", 4);
+        parameters.preconditioner.set("coarse: type", "RELAXATION");
+        parameters.preconditioner.sublist("coarse: params").set("relaxation: type", "Jacobi");
+        parameters.preconditioner.sublist("coarse: params").set("relaxation: sweeps", 5);
+        if (reuse) parameters.preconditioner.set("reuse: type", "full");
     }
 
     // The solver and preconditioner scalar types may differ in this shared test.
-    Solver<decltype(matrix), P> solver(matrix, options);
+    Solver<decltype(matrix), P> solver(matrix, options, std::move(parameters));
     if (rank == 0)
         std::fprintf(stderr, "[linalg] solve %s/%s/%zu/%zu, reuse=%s\n", method.c_str(),
                      preconditioner.c_str(), sizeof(S), sizeof(P), reuse ? "full" : "none");
@@ -269,7 +270,7 @@ void symmetric_indefinite()
     matrix.apply(exact, rhs);
     SolverOptions options; options.verify_residual = true;
     options.method = "MINRES";
-    options.preconditioner.type = "NONE";
+    options.preconditioner = "NONE";
     Solver<decltype(matrix), double> solver(matrix, options);
     const auto result = solver.solve(rhs, solution);
     check(result.converged && error(solution) < 1e-8, "test: MINRES failed on a symmetric indefinite operator");
@@ -287,7 +288,7 @@ void stopping_cases()
     Vector<double, Exec> rhs(distribution), solution(distribution), exact(distribution);
     exact_values(exact);
     SolverOptions options; options.verify_residual = true;
-    options.preconditioner.type = "NONE";
+    options.preconditioner = "NONE";
     options.relative_tolerance = 1e-9;
     Solver<decltype(matrix), double> solver(matrix, options);
 
@@ -340,7 +341,7 @@ void empty_cases()
         rhs.fill(2.0);
         SolverOptions options; options.verify_residual = verify;
         options.method = "CG";
-        options.preconditioner.type = "NONE";
+        options.preconditioner = "NONE";
         Solver<decltype(matrix), double> solver(matrix, options);
         const auto result = solver.solve(rhs, solution);
         check(result.converged, "test: solve with empty local/global distribution failed");
@@ -394,55 +395,6 @@ void field_transfers()
     vector.commit();
     const auto local = std::as_const(*vector.native()).getLocalViewHost(Tpetra::Access::ReadOnly);
     for (int i = 0; i < 6; ++i) check(local(i, 0) == double(10*(i/3)+i%3), "test: strided component import failed");
-}
-
-/// @brief Checks mesh cell numbering, permuted halo IDs and deduplicated face-based CSR.
-void mesh_adapter()
-{
-    // Duplicate internal faces and boundary faces test CSR deduplication and filtering.
-    mesh::host::MeshPart mesh;
-    mesh.rank = rank; mesh.nprocs = ranks; mesh.n_own = 2; mesh.n_cells = 2*ranks;
-    mesh.face_owner = {0, 0, 0, 1}; mesh.face_neigh = {1, 1, -1, -1};
-
-    // Reverse each halo segment's local indices to expose assumptions about slot order.
-    for (int peer = 0, slot = 2; peer < ranks; ++peer) if (peer != rank) {
-        mesh.nb_ranks.push_back(peer);
-        mesh.send_owned_local.push_back(1); mesh.send_owned_local.push_back(0);
-        mesh.recv_ghost_local.push_back(slot+1); mesh.recv_ghost_local.push_back(slot);
-        mesh.send_offsets.push_back(mesh.send_owned_local.size());
-        mesh.recv_offsets.push_back(mesh.recv_ghost_local.size());
-        mesh.face_owner.push_back(0); mesh.face_neigh.push_back(slot);
-        mesh.face_owner.push_back(1); mesh.face_neigh.push_back(slot+1);
-        slot += 2;
-    }
-    mesh.n_faces = static_cast<LocalIndex>(mesh.face_owner.size());
-
-    // Prefix IDs belong to owned cells; ghost IDs must come from their actual donors.
-    const auto numbering = build_cell_numbering(mesh, mpi::CommView::world());
-    check(numbering.n_owned == 2 && numbering.owned_begin == rank*2 && numbering.global_cells == ranks*2,
-          "test: wrong prefix numbering");
-    for (int peer = 0, slot = 2; peer < ranks; ++peer) if (peer != rank) {
-        check(numbering.cell_to_global[static_cast<std::size_t>(slot)] ==
-            peer*2 && numbering.cell_to_global[static_cast<std::size_t>(slot)+1] == peer*2+1,
-              "test: halo numbering did not respect receive permutation");
-        slot += 2;
-    }
-
-    // Expanding a cell adds consecutive component IDs, including for ghost cells.
-    const auto expanded = numbering.expanded_gids(3);
-    for (std::size_t cell = 0; cell < numbering.cell_to_global.size(); ++cell) for (int c = 0; c < 3; ++c)
-        check(expanded[cell*3+c] == numbering.cell_to_global[cell]*3+c, "test: wrong multicomponent numbering");
-
-    // The stencil contains self and unique cell neighbours, with no boundary entries.
-    const auto input = make_face_csr(mesh, numbering);
-    for (std::size_t row = 0; row < 2; ++row) {
-        std::vector<GlobalOrdinal> expected{rank*2, rank*2+1};
-        for (int peer = 0; peer < ranks; ++peer) if (peer != rank) expected.push_back(peer*2+static_cast<int>(row));
-        std::sort(expected.begin(), expected.end());
-        const std::vector<GlobalOrdinal> actual(input.column_gids.begin()+input.row_offsets[row],
-                                               input.column_gids.begin()+input.row_offsets[row+1]);
-        check(actual == expected, "test: face CSR omitted entries, kept duplicates or added boundary slots");
-    }
 }
 
 /// @brief Supplies an independent y = 3*alpha*x + beta*y operator for precision-bridge tests.
@@ -611,7 +563,7 @@ void rejected_case(const std::string& mode)
     if (mode == "pending_matrix_read") { const auto view = matrix.read_values(); (void)view; matrix.apply(rhs, solution); }
 
     // Solver preparation diagnoses invalid methods, preconditioning sides and precision.
-    SolverOptions options; options.verify_residual = true; options.preconditioner.type = "RELAXATION";
+    SolverOptions options; options.verify_residual = true; options.preconditioner = "RELAXATION";
     if (mode == "bicgstab_left") { options.method = "BICGSTAB"; options.side = PreconditioningSide::Left; }
     if (mode == "bad_method") options.method = "NO_SUCH_METHOD";
     if (mode == "precision_overflow") matrix.set_values(std::vector<double>{std::numeric_limits<double>::max()});
@@ -836,18 +788,19 @@ void bsr_solve_case(const std::string& method, const std::string& type, bool sym
     // Coupled five-component blocks supply a known solution in the expanded point map.
     Vector<S, Exec> exact(matrix.distribution()), rhs(matrix.distribution()), solution(matrix.distribution());
     exact_values(exact); matrix.apply(exact, rhs); solution.fill(S(0.25));
-    SolverOptions options; options.verify_residual = true; options.method = method; options.preconditioner.type = type;
+    SolverOptions options; options.verify_residual = true; options.method = method; options.preconditioner = type;
+    trilinos::SolverParameters parameters;
     options.relative_tolerance = std::is_same_v<S, float> ? 2e-5 : 1e-10;
     options.maximum_iterations = 300; options.restart_length = 15;
     if (type == "SCHWARZ") {
-        options.preconditioner.parameters.sublist("inner preconditioner parameters").set("fact: iluk level-of-fill", 1);
+        parameters.preconditioner.sublist("inner preconditioner parameters").set("fact: iluk level-of-fill", 1);
     }
     if (type == "AMG") {
-        options.preconditioner.parameters.set("coarse: max size", 4);
-        options.preconditioner.parameters.set("max levels", 4);
-        if (reuse) options.preconditioner.parameters.set("reuse: type", "full");
+        parameters.preconditioner.set("coarse: max size", 4);
+        parameters.preconditioner.set("max levels", 4);
+        if (reuse) parameters.preconditioner.set("reuse: type", "full");
     }
-    Solver<decltype(matrix), P> solver(matrix, options);
+    Solver<decltype(matrix), P> solver(matrix, options, std::move(parameters));
     if (rank == 0) std::fprintf(stderr, "[linalg] BSR solve %s/%s/%zu/%zu\n", method.c_str(), type.c_str(), sizeof(S), sizeof(P));
     const auto result = solver.solve(rhs, solution);
     if (!result.converged)
@@ -935,7 +888,7 @@ void bsr_empty()
         matrix.set_values(block_coefficients<double>(blocks, input, 3, true));
         Vector<double, Exec> exact(matrix.distribution()), rhs(matrix.distribution()), solution(matrix.distribution());
         exact_values(exact); matrix.apply(exact, rhs);
-        SolverOptions options; options.verify_residual = verify; options.method = "CG"; options.preconditioner.type = "RELAXATION";
+        SolverOptions options; options.verify_residual = verify; options.method = "CG"; options.preconditioner = "RELAXATION";
         Solver solver(matrix, options);
         const auto result = solver.solve(rhs, solution);
         check(result.converged && result.residual_checked == (all_empty || verify),
@@ -1080,7 +1033,7 @@ void verification_modes(const Matrix& matrix)
     exact_values(exact); matrix.apply(exact, rhs);
     SolverOptions options;
     check(!options.verify_residual, "test: final true-residual verification must default to disabled");
-    options.preconditioner.type = "NONE";
+    options.preconditioner = "NONE";
     options.relative_tolerance = 1e-10;
     options.maximum_iterations = 200;
 
@@ -1208,7 +1161,7 @@ void with_tpetra(const Exec& exec)
         if (rank == 0) std::cerr << "[linalg] Before Tpetra initialization\n" << std::flush;
         {
             // MPI/Kokkos are already initialized, so Tpetra does not parse arguments.
-            Tpetra::ScopeGuard tpetra(nullptr, nullptr, comm.native());
+            const Runtime runtime(comm);
             if (rank == 0) std::cerr << "[linalg] After Tpetra initialization\n" << std::flush;
             krona::test::complete(exec, [] { Function(); });
             Kokkos::fence("KRONA linalg test: case complete");
@@ -1253,7 +1206,6 @@ int main(int argc, char** argv)
         krona::test::Case{"minres_indefinite", with_tpetra<symmetric_indefinite>},
         krona::test::Case{"fields_left", with_tpetra<field_transfers<Kokkos::LayoutLeft>>},
         krona::test::Case{"fields_right", with_tpetra<field_transfers<Kokkos::LayoutRight>>},
-        krona::test::Case{"mesh_adapter", with_tpetra<mesh_adapter>},
         krona::test::Case{"precision_bridge", with_tpetra<precision_bridge_and_factory>},
         krona::test::Case{"gmres", with_tpetra<gmres>},
         krona::test::Case{"fgmres", with_tpetra<fgmres>},

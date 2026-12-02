@@ -43,7 +43,7 @@ Each owned row receives `+a_f` on its diagonal and `-a_f` in the neighbour colum
 
 `Real` controls diffusion arithmetic; destination views control coefficient/output storage. Field storage, algebra `Scalar` and preconditioner `PrecScalar` are selected separately by the application. Native KRONA CSR/BSR matrices support `float` and `double`, subject to Trilinos instantiation support.
 
-`krona::transport_diffusion` provides the constitutive law and coefficient providers. `krona::transport_scalar_diffusion` adds the mesh operator, scalar boundary conditions and gradient correction. Both are available without Trilinos. The aggregate target `krona::transport_scalar` adds `krona::linalg` when `KRONA_ENABLE_TRILINOS=ON` for the native `assembly.hpp` adapter and linear solves. With Trilinos disabled, use the operators with your own `SystemView` or a matrix-free residual.
+`krona::transport_diffusion` provides the constitutive law and coefficient providers. `krona::transport_scalar_diffusion` adds the mesh operator, scalar boundary conditions and gradient correction. The aggregate target `krona::transport_scalar` provides the scalar operators. Callers that build KRONA matrices and vectors link `krona::linalg` explicitly. The `assembly.hpp` helper opens views from those objects for assembly. Callers can also supply their own `SystemView` or evaluate a matrix-free residual.
 
 ## 3. Prepare the mesh and boundary conditions
 
@@ -116,6 +116,7 @@ Each derived metric can be cached independently. Pass an empty auxiliary view to
 **The matrix must share the exact native graph object with `assembly.pattern()`.** An independently rebuilt equivalent graph is rejected. The RHS must share the matrix's exact point-distribution object. The assembly plan must use the diffusion mesh's local cell/face numbering; this semantic agreement is a caller contract.
 
 ```cpp
+#include <krona/linalg/face_assembly.hpp>
 #include <krona/transport/scalar/assembly.hpp>
 #include <krona/linalg/solver.hpp>
 

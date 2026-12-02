@@ -1,3 +1,4 @@
+#include <krona/linalg/detail/local_count.hpp>
 #include <krona/linalg/mesh_adapter.hpp>
 #include <krona/mpi/collectives.hpp>
 

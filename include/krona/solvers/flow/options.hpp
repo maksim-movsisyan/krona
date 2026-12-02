@@ -1,6 +1,6 @@
 #pragma once
 
-#include <krona/linalg/solver.hpp>
+#include <krona/linalg/solver_options.hpp>
 #include <krona/transport/compressible/config.hpp>
 #include <krona/transport/euler/status.hpp>
 

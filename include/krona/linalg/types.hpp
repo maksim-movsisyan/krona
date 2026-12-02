@@ -1,7 +1,7 @@
 #pragma once
 
 #include <krona/execution/types.hpp>
-#include <krona/mpi/error.hpp>
+#include <krona/linalg/indices.hpp>
 
 #include <Tpetra_Core.hpp>
 #include <Tpetra_CrsGraph.hpp>
@@ -13,9 +13,6 @@
 #include <Tpetra_Vector.hpp>
 #include <Teuchos_DefaultMpiComm.hpp>
 
-#include <limits>
-#include <cstddef>
-#include <string_view>
 #include <type_traits>
 
 #ifndef HAVE_TPETRA_INST_INT_LONG_LONG
@@ -32,11 +29,6 @@
 #endif
 
 namespace krona::linalg { 
-
-/// @brief Row or column index in a rank-local Tpetra map.
-using LocalOrdinal = int;
-/// @brief Identifier of an algebraic row or column across all ranks.
-using GlobalOrdinal = long long;
 
 namespace detail {
 template<class> inline constexpr bool unsupported_node = false;
@@ -94,13 +86,4 @@ struct Types : IndexTypes<Exec> {
     using operator_type = Tpetra::Operator<Scalar, LocalOrdinal, GlobalOrdinal, node_type>;
 };
 
-namespace detail {
-
-inline LocalOrdinal local_count(std::size_t value) {
-    mpi::require(value <= static_cast<std::size_t>(std::numeric_limits<LocalOrdinal>::max()),
-                 "Linalg: local count exceeds Tpetra int ordinals");
-    return static_cast<LocalOrdinal>(value);
-}
-
-} // namespace detail
 } // namespace krona::linalg

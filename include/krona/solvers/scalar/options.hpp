@@ -1,6 +1,6 @@
 #pragma once
 
-#include <krona/linalg/solver.hpp>
+#include <krona/linalg/solver_options.hpp>
 #include <krona/transport/scalar/config.hpp>
 #include <krona/transport/scalar/diffusion/types.hpp>
 #include <vector>

@@ -1,6 +1,6 @@
 # Compressible viscous transport
 
-`transport::viscous::ViscousOperator` adds molecular momentum diffusion, Fourier heat transfer and viscous work to a compressible finite-volume residual and a compact Jacobian. Link `krona::transport_viscous`. The operator accepts a writable block view and an entry map. The native BSR adapter `make_block_assembly_view()` is in `<krona/transport/block_assembly.hpp>` and requires Trilinos.
+`transport::viscous::ViscousOperator` adds molecular momentum diffusion, Fourier heat transfer and viscous work to a compressible finite-volume residual and a compact Jacobian. Link `krona::transport_viscous`. The operator accepts a writable block view and an entry map. The helper `make_block_assembly_view()` is in `<krona/transport/block_assembly.hpp>`. Link `krona::linalg` when using a KRONA BSR matrix as the assembly destination.
 
 The operator borrows a validated `transport::OperatorPlan<Exec, Real>` with a host patch catalog. Build one with `viscous::ViscousPlan` or reuse an existing `euler::EulerPlan`. Keep the plan and its mesh, connectivity and communicator alive for the operator's lifetime. Keep the input and destination arrays alive until the queued work completes. Construction checks bulk viscosity and calls the molecular model's and EOS's host validators when available. The operator uses Newtonian stress and Fourier conduction from [the local viscous module](NUMERICS-VISCOUS.md) and a molecular property model such as [TransportProperties](TRANSPORT-PROPERTIES.md).
 

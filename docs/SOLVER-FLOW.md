@@ -63,7 +63,7 @@ auto properties = tp::TransportProperties{
 
 fs::Options options;
 options.viscous_enabled = true;
-options.linear.preconditioner.type = "RELAXATION";
+options.linear.preconditioner = "RELAXATION";
 
 using Solver = fs::Solver<Exec, Real, decltype(properties)>;
 const auto conserved = krona::fields::pack(density.view(), momentum.view(), energy.view());

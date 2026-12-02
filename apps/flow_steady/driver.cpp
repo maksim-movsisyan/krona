@@ -8,14 +8,13 @@
 #include <krona/fields/field_storage.hpp>
 #include <krona/fields/pack.hpp>
 #include <krona/io/solver_mesh/hdf5_reader.hpp>
+#include <krona/linalg/runtime.hpp>
 #include <krona/mesh/device/aux_storage.hpp>
 #include <krona/mesh/device/mesh_storage.hpp>
 #include <krona/mpi/collectives.hpp>
 #include <krona/solvers/flow/solver.hpp>
 #include <krona/toml_config/file.hpp>
 #include <krona/transport/compressible/config.hpp>
-
-#include <Tpetra_Core.hpp>
 
 #include <array>
 #include <cmath>
@@ -50,7 +49,7 @@ void broadcast_options(Options& options, mpi::CommView comm) {
 linalg::SolverOptions linear_options(const ct::LinearOptions& input) {
     linalg::SolverOptions options;
     options.method = input.method;
-    options.preconditioner.type = input.preconditioner;
+    options.preconditioner = input.preconditioner;
     options.relative_tolerance = input.relative_tolerance;
     options.absolute_tolerance = input.absolute_tolerance;
     options.maximum_iterations = input.maximum_iterations;
@@ -203,7 +202,7 @@ int run(int argc, char* const* argv, mpi::CommView comm) noexcept {
         }
         broadcast_options(parsed.options, comm);
 
-        const Tpetra::ScopeGuard runtime(nullptr, nullptr, comm.native());
+        const linalg::Runtime runtime(comm);
         return mpi::guarded([&] { return solve(parsed.options, comm); });
     });
 }

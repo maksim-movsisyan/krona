@@ -3,6 +3,7 @@
 #include <krona/transport/scalar/transient/operator.hpp>
 #include <krona/linalg/bsr_matrix.hpp>
 #include <krona/linalg/csr_matrix.hpp>
+#include <krona/linalg/runtime.hpp>
 #include <array>
 #include <vector>
 
@@ -16,8 +17,8 @@ namespace nt = numerics::time;
 /// @brief Checks temporal assembly into native CSR and selected BSR coefficient/RHS views.
 void native(const Exec& exec)
 {
-    Tpetra::ScopeGuard tpetra(nullptr, nullptr);
     const auto comm = mpi::CommView::world();
+    const linalg::Runtime runtime(comm);
     const std::vector<linalg::GlobalOrdinal> gids{2*comm.rank(), 2*comm.rank()+1};
     const linalg::Distribution<Exec> distribution(gids, comm);
     const linalg::CsrInput graph{{0, 1, 2}, gids};

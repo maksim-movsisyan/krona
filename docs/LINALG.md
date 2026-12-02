@@ -88,11 +88,11 @@ Matrix application and solving require vectors sharing the **same native distrib
 This mesh-independent example creates four rows per rank for a tridiagonal matrix with diagonal `4` and off-diagonals `-1`. It fills coefficients in original CSR order, fills the RHS in a Kokkos kernel, solves, and reads the solution on the host. The manufactured solution is `x = 1`.
 
 ```cpp
+#include <krona/linalg/runtime.hpp>
 #include <krona/linalg/solver.hpp>
 #include <krona/mpi/runtime.hpp>
 #include <krona/mpi/communicator.hpp>
 #include <Kokkos_Core.hpp>
-#include <Tpetra_Core.hpp>
 #include <cstdio>
 #include <vector>
 
@@ -154,7 +154,7 @@ int run(krona::mpi::CommView comm) {
         options.method = "GMRES";
         options.maximum_iterations = 200;
         options.restart_length = 30;
-        options.preconditioner.type = "RELAXATION"; // Jacobi by default.
+        options.preconditioner = "RELAXATION"; // Jacobi by default.
         la::Solver<decltype(A), Scalar> solver{A, options};
         const auto result = solver.solve(b, x); // Collective and blocking.
         krona::mpi::require(result.converged, "Example linear solve did not converge");
@@ -179,13 +179,14 @@ int main(int argc, char** argv)
     krona::mpi::Runtime mpi{argc, argv, krona::mpi::ThreadLevel::funneled};
     return krona::mpi::guarded([&] {
         Kokkos::ScopeGuard kokkos{argc, argv};
-        Tpetra::ScopeGuard tpetra{&argc, &argv, krona::mpi::CommView::world().native()};
-        return run(krona::mpi::CommView::world());
-    }); // Algebraic objects -> Tpetra -> Kokkos -> MPI destruction order.
+        const auto comm = krona::mpi::CommView::world();
+        la::Runtime linear_algebra{comm};
+        return run(comm);
+    });
 }
 ```
 
-The inner guarded computation reports failures before unwinding across runtime guards. If the application already owns MPI/Kokkos initialization, omit the corresponding initialization guards shown here; Tpetra uses those initialized runtimes. Construct all algebraic objects after Tpetra initialization and release them before its guard exits. Complete custom work before releasing its buffers.
+Construct `linalg::Runtime` after MPI initialization. It borrows an active Kokkos runtime or starts Kokkos through the selected backend and finalizes it when the guard exits. Keep the communicator alive for the guard and destroy algebra objects before it exits. The inner guarded computation reports failures while the runtimes are active. Complete custom work before releasing its buffers.
 
 ## 5. Obtain data for assembly
 
@@ -270,6 +271,8 @@ For direct assembly, `edit_blocks()`, `overwrite_blocks()`, and `read_blocks()` 
 
 The returned `CellNumbering` owns `cell_to_global` for owned plus ghost cells; `owned_gids()` borrows its owned prefix. `expanded_gids(B)` returns a new host vector for all local cells and components. `make_face_csr()` locally builds owned rows containing the diagonal and sorted unique face neighbours. Physical boundary slots are excluded; multiple connecting faces become one graph entry.
 
+`krona::linalg_graph` provides the mesh numbering, `CsrInput`, and `make_face_assembly_map()` without Trilinos. The map builder takes a host callable `(local_row, local_column) -> coefficient_slot`. Its rows are owned cells and its columns can be owned cells or ghosts. The callable supplies positions in the coefficient array used by the assembly kernels.
+
 `FaceAssemblyPlan` combines this preparation with native entry lookup. It requires grouped face intervals, performs collective/blocking setup, and does not retain the host mesh. Include `<krona/linalg/face_assembly.hpp>` and use it instead of manually building distribution/CSR when assembling a face-neighbour operator:
 
 ```cpp
@@ -326,8 +329,9 @@ The copying kernels live in `<krona/fields/transfer.hpp>`, independent of Tpetra
 | `maximum_iterations` | `500`; zero checks the initial residual without starting iteration. |
 | `restart_length` | `50`; supplies `Num Blocks` for applicable managers unless explicitly provided. |
 | `side` | `Automatic`: left for CG-family names ending in `CG` and for `MINRES`, right otherwise. Enabled BICGSTAB/flexible GMRES preconditioning requires right side. |
-| `preconditioner.type` | `"AMG"`; empty/`"NONE"` disables it, `"AMG"`/`"MUELU"` selects MueLu, otherwise an Ifpack2 name. |
-| `solver_parameters`, `preconditioner.parameters` | Native Teuchos parameter lists. Common stopping controls are enforced by KRONA during solve. Explicit `Num Blocks`/`Maximum Restarts` override their automatic defaults. |
+| `preconditioner` | `"AMG"`; empty/`"NONE"` disables it, `"AMG"`/`"MUELU"` selects MueLu, otherwise an Ifpack2 name. |
+
+Pass `linalg::trilinos::SolverParameters` as the third constructor argument to supply native Teuchos parameters. Its `solver` and `preconditioner` members configure Belos and Ifpack2/MueLu. Common stopping controls are enforced by KRONA during solve. Explicit `Num Blocks` and `Maximum Restarts` in the Belos list override the automatic defaults.
 
 The application must choose an algorithm/preconditioner appropriate to the matrix. Selecting CG/MINRES declares symmetry to Belos; it does not verify matrix symmetry or definiteness.
 
@@ -363,7 +367,7 @@ if (result.residual_checked) {
 
 For BSR on Trilinos 17.2.1, `SCHWARZ` requires zero overlap and defaults its inner solver to `RBILUK`. Default block AMG uses an unsmoothed, block-preserving hierarchy, Jacobi relaxation, and `use kokkos refactor = false`; `number of equations` must match the block size. CSR AMG defaults to smoothed aggregation and a Chebyshev smoother. Native parameter choices and available coarse solvers depend on the installed Trilinos configuration.
 
-A custom preconditioner factory receives `(RCP<const native_matrix_in_PrecScalar>, previous_operator)` and returns a nonnull compatible native operator. It is called initially and after collective refresh decisions; it may update/reuse the previous object. Domain/range maps must match the matrix distribution; local subdomain solvers need a compatible wrapper such as SCHWARZ. Solver and preconditioner objects cache mutable workspace and are not reentrant.
+A custom preconditioner factory is an optional fourth argument to `Solver`. It receives `(RCP<const native_matrix_in_PrecScalar>, previous_operator)` and returns a nonnull compatible native operator. It is called initially and after collective refresh decisions; it may update/reuse the previous object. Domain/range maps must match the matrix distribution; local subdomain solvers need a compatible wrapper such as SCHWARZ. Solver and preconditioner objects cache mutable workspace and are not reentrant.
 
 ## 11. Completion and lifetime rules
 

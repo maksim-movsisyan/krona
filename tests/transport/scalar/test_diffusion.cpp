@@ -4,6 +4,9 @@
 #include <krona/transport/scalar/assembly.hpp>
 #include <krona/transport/scalar/source/operator.hpp>
 #include <krona/mpi/collectives.hpp>
+#include <krona/linalg/csr_matrix.hpp>
+#include <krona/linalg/face_assembly.hpp>
+#include <krona/linalg/runtime.hpp>
 #include <krona/linalg/solver.hpp>
 #include <krona/fields/field_storage.hpp>
 #include <krona/mesh/device/mesh_storage.hpp>
@@ -62,7 +65,7 @@ using Boundary = bc::Manager<Exec, Real, Robin, NegativeRelation>;
 linalg::SolverOptions settings(bool no_iterations = false) {
     linalg::SolverOptions o;
     o.method = "FGMRES"; o.relative_tolerance = 1e-10;
-    o.preconditioner.type = "RELAXATION";
+    o.preconditioner = "RELAXATION";
     if (no_iterations) o.maximum_iterations = 0;
     return o;
 }
@@ -548,7 +551,7 @@ void matrix_free_case(const Exec& exec) {
     const auto host=copy_view(residual,exec);
     for(std::size_t i=0;i<host.extent(0);++i)test::near(host(i),Real{7},Real{0},"constant field is not preserved");
 
-    // No FaceAssemblyPlan, Tpetra object, or Tpetra::ScopeGuard was constructed.
+    // Matrix-free passes use the operator directly, before any algebra runtime is initialized.
 }
 
 /// @brief Checks scalar diffusion assembled into one BSR equation and matching AoS RHS entries.
@@ -631,7 +634,7 @@ void rejected(const Exec& exec) {
 template<auto Function>
 void with_tpetra(const Exec& exec) {
     mpi::guarded([&] {
-        Tpetra::ScopeGuard tpetra(nullptr, nullptr, mpi::CommView::world().native());
+        const linalg::Runtime runtime(mpi::CommView::world());
         test::complete(exec, [&] { Function(exec); });
     });
 }
