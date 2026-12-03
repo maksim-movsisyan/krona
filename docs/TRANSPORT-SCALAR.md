@@ -17,7 +17,7 @@ To solve a scalar equation from C++, see the [scalar solver API](SOLVER-SCALAR.m
 
 ## 1. Run the app
 
-Build with `KRONA_BUILD_APPLICATIONS=ON` and `KRONA_ENABLE_TRILINOS=ON`. Enable `KRONA_ENABLE_CGNS` for the mesh generator and also enable `KRONA_ENABLE_PARTITIONING` for the partitioner. See [BUILD.md](BUILD.md). The transport app reads the partitioner's HDF5 output. Use the same number of MPI ranks for partitioning and solving, and use compatible geometry precision and index widths.
+Build with `KRONA_BUILD_APPLICATIONS=ON` and select `KRONA_LINALG_BACKEND=TRILINOS` or, for CUDA, `AMGX`. Enable `KRONA_ENABLE_CGNS` for the mesh generator and also enable `KRONA_ENABLE_PARTITIONING` for the partitioner. See [BUILD.md](BUILD.md). The transport app reads the partitioner's HDF5 output. Use the same number of MPI ranks for partitioning and solving, and use compatible geometry precision and index widths.
 
 Run these commands from `examples/transport/scalar` with the executables on your `PATH`.
 

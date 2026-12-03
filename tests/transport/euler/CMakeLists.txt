@@ -33,7 +33,7 @@ foreach(i RANGE 0 2)
 endforeach()
 
 
-if(KRONA_ENABLE_TRILINOS)
+if(NOT KRONA_LINALG_BACKEND STREQUAL "NONE")
     add_executable(krona_test_euler_jacobian test_jacobian.cpp)
     target_link_libraries(krona_test_euler_jacobian PRIVATE krona_test_support krona::transport_euler krona::linalg)
     foreach(ranks IN ITEMS 1 2)

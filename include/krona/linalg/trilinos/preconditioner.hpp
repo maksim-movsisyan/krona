@@ -1,15 +1,15 @@
 #pragma once
 
-#include <krona/linalg/csr_matrix.hpp>
-#include <krona/linalg/bsr_matrix.hpp>
-#include <krona/linalg/detail/matrix_access.hpp>
-#include <krona/linalg/detail/precision_operator.hpp>
+#include <krona/linalg/trilinos/csr_matrix.hpp>
+#include <krona/linalg/trilinos/bsr_matrix.hpp>
+#include <krona/linalg/trilinos/detail/matrix_access.hpp>
+#include <krona/linalg/trilinos/detail/precision_operator.hpp>
+#include <krona/linalg/detail/name.hpp>
 
 #include <Ifpack2_Factory.hpp>
 #include <MueLu_CreateTpetraPreconditioner.hpp>
 #include <Teuchos_CommHelpers.hpp>
 
-#include <cctype>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -27,10 +27,6 @@ struct PreconditionerOptions {
 };
 
 namespace detail {
-inline std::string upper_name(std::string name) {
-    for (auto& c : name) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    return name;
-}
 
 template<class Source, class Destination>
 struct ConvertMatrixValues {

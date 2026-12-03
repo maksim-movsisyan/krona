@@ -91,6 +91,10 @@ auto matrix_product(la::BsrMatrix<krona::SolverReal, Exec>& matrix, const Grid& 
     return result;
 }
 
+double product_tolerance(double floor) {
+    return std::max({floor, tolerance(), 16.0 * Kokkos::epsilon_v<krona::SolverReal>});
+}
+
 void inner_blocks(const Exec& exec, Grid& grid)
 {
     auto comm = grid.plan.communicator();
@@ -143,7 +147,7 @@ void inner_blocks(const Exec& exec, Grid& grid)
     for (std::size_t cell = 0; cell < expected.size(); ++cell) {
         const auto e = components(expected[cell]);
         for (std::size_t c = 0; c < 5; ++c)
-            near(product(5 * cell + c, 0), e[c], std::max(1e-8, tolerance()) * std::max(1.0, std::abs(e[c])),
+            near(static_cast<double>(product(5 * cell + c, 0)), e[c], product_tolerance(1e-8) * std::max(1.0, std::abs(e[c])),
                  "BSR inner Jacobian product");
     }
 }
@@ -240,7 +244,7 @@ void boundary_blocks(const Exec& exec, Grid& grid)
     for (std::size_t cell = 0; cell < plus.extent(0); ++cell)
         for (std::size_t c = 0; c < 5; ++c) {
             const double reference = (minus(cell, c) - plus(cell, c)) / (2.0 * static_cast<double>(h));
-            near(product(5 * cell + c, 0), reference, std::max(2e-7, 4.0 * tolerance()) * std::max(1.0, std::abs(reference)),
+            near(static_cast<double>(product(5 * cell + c, 0)), reference, product_tolerance(std::max(2e-7, 4.0 * tolerance())) * std::max(1.0, std::abs(reference)),
                  "physical boundary blocks differentiate negative residual in conservative variables");
         }
 }

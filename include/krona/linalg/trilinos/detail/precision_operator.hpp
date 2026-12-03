@@ -1,6 +1,6 @@
 #pragma once
 
-#include <krona/linalg/types.hpp>
+#include <krona/linalg/trilinos/types.hpp>
 #include <krona/mpi/error.hpp>
 
 #include <utility>

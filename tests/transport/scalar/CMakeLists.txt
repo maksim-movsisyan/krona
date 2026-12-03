@@ -4,7 +4,7 @@ add_subdirectory(convection/core)
 add_subdirectory(transient)
 
 # Keep native operator coverage available even when the algebra backend is disabled.
-if(NOT KRONA_ENABLE_TRILINOS)
+if(NOT KRONA_LINALG_BACKEND STREQUAL "TRILINOS")
     return()
 endif()
 add_executable(krona_test_scalar_diffusion test_diffusion.cpp test_nonorthogonal.hpp)

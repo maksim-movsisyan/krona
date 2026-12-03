@@ -31,6 +31,14 @@ CommView CommView::self(std::source_location where) noexcept {
     return CommView{MPI_COMM_SELF, where};
 }
 
+bool CommView::congruent_to(CommView other, std::source_location where) const noexcept {
+    require(!is_null() && !other.is_null() && is_active(),
+            "Comparing communicators requires live handles and active MPI", where);
+    int relation = MPI_UNEQUAL;
+    check(MPI_Comm_compare(comm_, other.comm_, &relation), "MPI_Comm_compare", where);
+    return relation == MPI_IDENT || relation == MPI_CONGRUENT;
+}
+
 /// @brief Initializes an owned handle and its error handler.
 Comm::Comm(MPI_Comm comm, std::source_location where) noexcept : view_(comm, where) {
     // Only owned communicators have their error handler changed.

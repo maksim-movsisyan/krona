@@ -33,7 +33,7 @@ struct IterationTimings {
     double prepare_fields = 0;   ///< Primitive halo, physical boundary samples and owned gradients.
     double residual = 0;         ///< Reconstruction and limiter work, gradient halo, fluxes, RHS and norms.
     double jacobian = 0;         ///< Assembly, pseudo-time diagonal, status checks and matrix commit.
-    double linear_solve = 0;     ///< Initial guess, preconditioner setup and Krylov solve.
+    double linear_solve = 0;     ///< Linear upload, setup, iteration, solution transfer and residual verification.
     double update_state = 0;     ///< Conservative update and conversion to primitive variables.
     double total = 0;            ///< Complete evaluation and optional update, excluding the callback.
 };
@@ -45,6 +45,7 @@ struct IterationResult {
     transport::euler::AssemblyReport euler;          ///< Local reconstruction and Riemann fallback counts.
     std::array<double, 5> equation_residual_norms{}; ///< Global L2 norms for mass, x/y/z momentum and energy.
     IterationTimings timings;                        ///< Local timings for this evaluation and possible update.
+    std::optional<double> linear_residual_norm;      ///< Global true residual when available for the linear update.
 };
 
 /// @brief Reports why the steady iteration stopped and the residual at the returned state.

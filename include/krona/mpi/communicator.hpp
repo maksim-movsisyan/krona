@@ -26,7 +26,7 @@ public:
     /// @brief Returns whether the view is empty; no MPI call is made.
     [[nodiscard]] bool is_null() const noexcept { return comm_ == MPI_COMM_NULL; }
 
-        /// @brief Returns the cached rank; no MPI call is made.
+    /// @brief Returns the cached rank; no MPI call is made.
     [[nodiscard]] int rank() const noexcept { return rank_; }
 
     /// @brief Returns the cached size; no MPI call is made.
@@ -34,6 +34,10 @@ public:
 
     /// @brief Returns the borrowed MPI handle.
     [[nodiscard]] MPI_Comm native() const noexcept { return comm_; }
+
+    /// @brief Locally compares the rank membership and rank order of two live communicators.
+    [[nodiscard]] bool congruent_to(
+        CommView other, std::source_location where = std::source_location::current()) const noexcept;
 
 private:
     MPI_Comm comm_ = MPI_COMM_NULL;

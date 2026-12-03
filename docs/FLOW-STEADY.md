@@ -2,7 +2,7 @@
 
 `krona_flow_steady` runs the steady compressible flow solver for a calorically perfect gas on a partitioned 3D mesh. The default is inviscid Euler flow. Set `enabled = true` in `[flow.transport]` to include laminar viscous stress, viscous work and heat conduction.
 
-Build with `KRONA_BUILD_APPLICATIONS=ON` and `KRONA_ENABLE_TRILINOS=ON`. Building the mesh generator and partitioner also requires `KRONA_ENABLE_CGNS=ON` and `KRONA_ENABLE_PARTITIONING=ON`. See [BUILD.md](BUILD.md).
+Build with `KRONA_BUILD_APPLICATIONS=ON` and select `KRONA_LINALG_BACKEND=TRILINOS` or, for CUDA, `AMGX`. Building the mesh generator and partitioner also requires `KRONA_ENABLE_CGNS=ON` and `KRONA_ENABLE_PARTITIONING=ON`. See [BUILD.md](BUILD.md).
 
 ## Contents
 
@@ -84,7 +84,7 @@ Set these options in `[flow.transport]` for a viscous run.
 
 The steady stopping test uses the global L2 norm of the integrated spatial residual, with absolute and relative tolerances from `[flow.pseudo_time]`. The relative tolerance is measured against the initial residual. The tolerances in `[flow.linear_solver]` apply to each linear correction solve.
 
-With `-vv`, the app also prints one global L2 norm per equation and the slowest rank's time in milliseconds for each phase. The final evaluation reports only field preparation and residual assembly because it performs no correction. See [SOLVER-FLOW.md](SOLVER-FLOW.md) for the iteration algorithm, timing details and C++ interface.
+With `-vv`, the app also prints one global L2 norm per equation and the slowest rank's time in milliseconds for each phase. Set `[flow.linear_solver].verify_residual = true` to also report the global true linear residual. The final evaluation reports only field preparation and residual assembly because it performs no correction. See [SOLVER-FLOW.md](SOLVER-FLOW.md) for the iteration algorithm, timing details and C++ interface.
 
 When output is enabled, the app writes density, pressure, temperature and velocity to a parallel VTU dataset. Open `euler.pvtu` for inviscid runs or `navier_stokes.pvtu` for viscous runs in the chosen output directory.
 

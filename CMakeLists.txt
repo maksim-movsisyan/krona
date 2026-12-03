@@ -74,7 +74,14 @@ krona_cache_choice(KRONA_PRECISION_PROFILE FP64 "Numerical precision profile" FP
 #==================================================================
 option(KRONA_ENABLE_CGNS "Build parallel CGNS I/O and mesh generation" ON)
 option(KRONA_ENABLE_PARTITIONING "Build distributed mesh partitioning with KaMinPar/TBB" ON)
-option(KRONA_ENABLE_TRILINOS "Build KRONA linear algebra with Trilinos" ON)
+set(_krona_default_linalg_backend TRILINOS)
+if(DEFINED KRONA_ENABLE_TRILINOS AND NOT KRONA_ENABLE_TRILINOS)
+    set(_krona_default_linalg_backend NONE)
+endif()
+krona_cache_choice(KRONA_LINALG_BACKEND "${_krona_default_linalg_backend}" "KRONA linear algebra backend" TRILINOS AMGX NONE)
+if(KRONA_LINALG_BACKEND STREQUAL "AMGX" AND NOT KRONA_EXECUTION_SPACE STREQUAL "CUDA")
+    message(FATAL_ERROR "KRONA_LINALG_BACKEND=AMGX requires KRONA_EXECUTION_SPACE=CUDA")
+endif()
 option(KRONA_WARNINGS_AS_ERRORS "Treat KRONA compiler warnings as errors" OFF)
 
 #==================================================================
@@ -83,6 +90,10 @@ option(KRONA_WARNINGS_AS_ERRORS "Treat KRONA compiler warnings as errors" OFF)
 set(_krona_real_roles STORAGE COMPUTE ACCUMULATION GEOMETRY SOLVER PRECONDITIONER)
 if(KRONA_PRECISION_PROFILE STREQUAL "MIXED")
     foreach(_role IN LISTS _krona_real_roles)
+        if(_role STREQUAL "PRECONDITIONER" AND KRONA_LINALG_BACKEND STREQUAL "AMGX")
+            set(_krona_PRECONDITIONER_precision "${_krona_SOLVER_precision}")
+            continue()
+        endif()
         if(_role STREQUAL "STORAGE" OR _role STREQUAL "PRECONDITIONER")
             set(_default FP32)
         else()
@@ -145,6 +156,7 @@ file(CONFIGURE OUTPUT "${_krona_generated_include}/krona/config.hpp" CONTENT [=[
 #include <string_view>
 
 #define KRONA_EXECUTION_SPACE_@KRONA_EXECUTION_SPACE@ 1
+#define KRONA_LINALG_BACKEND_@KRONA_LINALG_BACKEND@ 1
 
 namespace krona {
 using LocalIndex = @_krona_local_index_type@;
@@ -304,7 +316,7 @@ target_link_libraries(krona_mpi
 #==================================================================
 #==== LINEAR ALGEBRA & CODESIGN PARALLELISM: TRILINOS / KOKKOS ====
 #==================================================================
-if(KRONA_ENABLE_TRILINOS)
+if(KRONA_LINALG_BACKEND STREQUAL "TRILINOS")
     find_package(Trilinos 17.2.1 CONFIG REQUIRED COMPONENTS Tpetra Belos Ifpack2 MueLu)
     krona_require_target(Trilinos::all_selected_libs)
 else()
@@ -475,7 +487,7 @@ endif()
 #==================================================================
 #==== DISTRIBUTED ALGEBRA: TPETRA EXPLICIT INSTANTIATION CHECK ====
 #==================================================================
-if(KRONA_ENABLE_TRILINOS)
+if(KRONA_LINALG_BACKEND STREQUAL "TRILINOS")
     set(_krona_tpetra_node "Tpetra::KokkosCompat::KokkosDeviceWrapperNode<${_krona_execution_type}>")
     set(_krona_linear_types "${_krona_SOLVER_type}" "${_krona_PRECONDITIONER_type}")
     list(REMOVE_DUPLICATES _krona_linear_types)
@@ -658,13 +670,39 @@ target_link_libraries(krona_linalg_graph
     PUBLIC krona::mesh_types krona::execution krona::mpi
     PRIVATE krona::warnings)
 
-if(KRONA_ENABLE_TRILINOS)
-    add_library(krona_linalg STATIC src/linalg/trilinos/runtime.cpp)
+if(NOT KRONA_LINALG_BACKEND STREQUAL "NONE")
+    add_library(krona_linalg STATIC)
     add_library(krona::linalg ALIAS krona_linalg)
     krona_public_headers(krona_linalg PUBLIC)
-    target_link_libraries(krona_linalg
-        PUBLIC krona::linalg_graph krona::fields krona::linear_algebra
-        PRIVATE krona::warnings)
+    target_link_libraries(krona_linalg PUBLIC krona::linalg_graph krona::fields 
+                                       PRIVATE krona::warnings)
+    if(KRONA_LINALG_BACKEND STREQUAL "TRILINOS")
+        target_sources(krona_linalg PRIVATE src/linalg/trilinos/runtime.cpp)
+        target_link_libraries(krona_linalg PUBLIC krona::linear_algebra)
+    else()
+        find_package(CUDAToolkit 12.0 REQUIRED)
+        find_path(KRONA_AMGX_INCLUDE_DIR NAMES amgx_c.h REQUIRED)
+        find_library(KRONA_AMGX_LIBRARY NAMES amgxsh REQUIRED)
+        add_library(AMGX::amgxsh UNKNOWN IMPORTED)
+        set_target_properties(AMGX::amgxsh PROPERTIES
+            IMPORTED_LOCATION "${KRONA_AMGX_LIBRARY}"
+            INTERFACE_INCLUDE_DIRECTORIES "${KRONA_AMGX_INCLUDE_DIR}")
+        krona_check_source(AMGX CXX "Cannot compile/link the AmgX C API" [[
+#include <amgx_c.h>
+int main() {
+    AMGX_matrix_handle matrix{};
+    AMGX_distribution_handle distribution{};
+    return AMGX_matrix_upload_distributed(matrix, 0, 0, 0, 1, 1, nullptr, nullptr,
+                                          nullptr, nullptr, distribution);
+}
+]] AMGX::amgxsh CUDA::cudart MPI::MPI_CXX)
+        target_sources(krona_linalg PRIVATE
+            src/linalg/amgx/runtime.cpp
+            src/linalg/amgx/resources.cpp
+            src/linalg/amgx/distribution.cpp
+            src/linalg/amgx/system.cpp)
+        target_link_libraries(krona_linalg PRIVATE AMGX::amgxsh CUDA::cudart)
+    endif()
 endif()
 
 
@@ -760,7 +798,7 @@ target_link_libraries(krona_transport_compressible_config
 #==================================================================
 #==== SOLVERS =====================================================
 #==================================================================
-if(KRONA_ENABLE_TRILINOS)
+if(NOT KRONA_LINALG_BACKEND STREQUAL "NONE")
     krona_interface(solver_scalar krona::transport_scalar krona::time_derivative krona::linalg)
     krona_interface(solver_flow krona::transport_compressible_config krona::transport_euler
                     krona::transport_viscous krona::gradient krona::halo krona::linalg)
@@ -788,7 +826,7 @@ if(KRONA_BUILD_APPLICATIONS)
     #====================================================
     #=== GENERAL CONVECTION DIFFUSION EQUATION SOLVER ===
     #====================================================
-    if(KRONA_ENABLE_TRILINOS)
+    if(NOT KRONA_LINALG_BACKEND STREQUAL "NONE")
         add_subdirectory(apps/scalar_transport)
         add_subdirectory(apps/flow_steady)
     endif()
@@ -810,7 +848,7 @@ endif()
 message(STATUS "")
 message(STATUS "<===============================================================>")
 message(STATUS "KRONA ${PROJECT_VERSION}")
-message(STATUS "  Backend:           ${KRONA_EXECUTION_SPACE}")
+message(STATUS "  Execution space:   ${KRONA_EXECUTION_SPACE}")
 message(STATUS "  Mesh indices:      local=${KRONA_LOCAL_INDEX_BITS}, global=${KRONA_GLOBAL_INDEX_BITS}")
 message(STATUS "  Precision profile: ${KRONA_PRECISION_PROFILE}")
 set(_pad "                    ")
@@ -830,7 +868,7 @@ endforeach()
 message(STATUS "  Parallel HDF5:     ${HDF5_VERSION} (static linkage preferred)")
 message(STATUS "  CGNS:              ${KRONA_ENABLE_CGNS}")
 message(STATUS "  PARTITIONING:      ${KRONA_ENABLE_PARTITIONING}")
-message(STATUS "  Trilinos:          ${KRONA_ENABLE_TRILINOS}")
+message(STATUS "  Linear algebra:    ${KRONA_LINALG_BACKEND}")
 message(STATUS "  Applications:      ${KRONA_BUILD_APPLICATIONS}")
 message(STATUS "  BUILD_TESTING:     ${BUILD_TESTING}")
 message(STATUS "  Generated types:   ${_krona_generated_include}/krona/config.hpp")

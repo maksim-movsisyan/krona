@@ -15,13 +15,9 @@ foreach(ranks IN ITEMS 1 2 3)
         TIMEOUT 60 RUN_SERIAL TRUE ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
 endforeach()
 
-if(NOT KRONA_ENABLE_TRILINOS)
+if(KRONA_LINALG_BACKEND STREQUAL "NONE")
     return()
 endif()
-
-# The common harness owns MPI/Kokkos; each case adds the algebra runtime.
-add_executable(krona_test_linalg test_linalg.cpp)
-target_link_libraries(krona_test_linalg PRIVATE krona_test_support krona::linalg)
 
 # The application startup path lets the algebra runtime own Kokkos.
 add_executable(krona_test_linalg_runtime test_runtime.cpp)
@@ -30,6 +26,22 @@ add_test(NAME linalg.runtime_ownership COMMAND "${MPIEXEC_EXECUTABLE}" "${MPIEXE
     ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:krona_test_linalg_runtime>" ${MPIEXEC_POSTFLAGS})
 set_tests_properties(linalg.runtime_ownership PROPERTIES LABELS "linalg;mpi" PROCESSORS 2
     TIMEOUT 60 RUN_SERIAL TRUE ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
+
+if(KRONA_LINALG_BACKEND STREQUAL "AMGX")
+    add_executable(krona_test_linalg_amgx test_amgx.cpp)
+    target_link_libraries(krona_test_linalg_amgx PRIVATE krona_test_support krona::linalg)
+    foreach(ranks IN ITEMS 1 2)
+        add_test(NAME "linalg.amgx_mpi${ranks}" COMMAND "${MPIEXEC_EXECUTABLE}" "${MPIEXEC_NUMPROC_FLAG}" "${ranks}"
+            ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:krona_test_linalg_amgx>" ${MPIEXEC_POSTFLAGS})
+        set_tests_properties("linalg.amgx_mpi${ranks}" PROPERTIES LABELS "linalg;amgx;mpi"
+            PROCESSORS "${ranks}" TIMEOUT 180 RUN_SERIAL TRUE)
+    endforeach()
+    return()
+endif()
+
+# The common harness owns MPI/Kokkos; each case adds the algebra runtime.
+add_executable(krona_test_linalg test_linalg.cpp)
+target_link_libraries(krona_test_linalg PRIVATE krona_test_support krona::linalg)
 
 # Register a positive case, or the whole positive suite, with the requested MPI size.
 function(krona_add_linalg_test name ranks)

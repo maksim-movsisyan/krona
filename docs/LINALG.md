@@ -1,6 +1,6 @@
 # Linear algebra
 
-`krona::linalg` provides distributed square systems `A*x = b` with reusable CSR/BSR sparsity, native Tpetra storage, Belos solvers, and Ifpack2/MueLu preconditioners. It does not discretize equations or apply physical boundary conditions.
+`krona::linalg` provides distributed square systems `A*x = b` with reusable CSR/BSR sparsity and Kokkos views for coefficient and vector assembly. Select Trilinos or experimental AmgX at configure time. The sections below describe the Trilinos implementation and the common assembly interface. The final section covers the AmgX implementation.
 
 ## Contents
 
@@ -15,6 +15,7 @@
 - [9. Copy fields to and from vectors](#9-copy-fields-to-and-from-vectors)
 - [10. Solver and preconditioner controls](#10-solver-and-preconditioner-controls)
 - [11. Completion and lifetime rules](#11-completion-and-lifetime-rules)
+- [12. AmgX backend](#12-amgx-backend)
 
 ## 1. Responsibilities and dependencies
 
@@ -88,6 +89,7 @@ Matrix application and solving require vectors sharing the **same native distrib
 This mesh-independent example creates four rows per rank for a tridiagonal matrix with diagonal `4` and off-diagonals `-1`. It fills coefficients in original CSR order, fills the RHS in a Kokkos kernel, solves, and reads the solution on the host. The manufactured solution is `x = 1`.
 
 ```cpp
+#include <krona/linalg/csr_matrix.hpp>
 #include <krona/linalg/runtime.hpp>
 #include <krona/linalg/solver.hpp>
 #include <krona/mpi/runtime.hpp>
@@ -387,3 +389,25 @@ A custom preconditioner factory is an optional fourth argument to `Solver`. It r
 Process-wide Kokkos fences can wait beyond one stream; instance `commit()` waits only for its recorded instance. A fence does not synchronize other MPI ranks. Queue dependent custom work on the same instance, or explicitly synchronize producers on other instances. Native access through `native()` does not open a tracked batch: the caller must enforce completion and coefficient revision tracking. Explicitly commit before releasing external transfer buffers; a later matrix/vector destructor cannot protect a buffer already destroyed.
 
 Backend ownership details above were checked against the Trilinos 17.2.1 implementations of [Map](https://github.com/trilinos/Trilinos/blob/trilinos-release-17-2-1/packages/tpetra/core/src/Tpetra_Map_def.hpp), [CrsGraph](https://github.com/trilinos/Trilinos/blob/trilinos-release-17-2-1/packages/tpetra/core/src/Tpetra_CrsGraph_decl.hpp), and [BlockCrsMatrix](https://github.com/trilinos/Trilinos/blob/trilinos-release-17-2-1/packages/tpetra/core/src/Tpetra_BlockCrsMatrix_def.hpp).
+
+## 12. AmgX backend
+
+Build with [`KRONA_LINALG_BACKEND=AMGX`](BUILD.md#cuda-with-amgx). Existing solver applications use the same CSR and BSR interfaces. Shared C++ headers select the implementation at compile time. Native Trilinos types and parameters live under `krona/linalg/trilinos/`.
+
+AmgX uses the matrix scalar for all numerical storage and operations in the native solver. `SolverReal = double` selects `dDDI` and `SolverReal = float` selects `dFFI` for the solver applications. Local rows and offsets use `int`. The public global IDs are `long long` and may be noncontiguous or unordered. KRONA maps them to dense, rank-contiguous row numbers for upload and supplies 64-bit global columns to AmgX. Native row and entry counts still have AmgX's signed 32-bit limits.
+
+Assembly writes the original CSR order into Kokkos device memory. A BSR entry is one dense row-major block, including 5×5 systems. In a distributed pattern every owned column must appear in the CSR on its owner because AmgX's partition-offset upload compacts the referenced local columns. A stored diagonal in each row satisfies this requirement. Ranks with no rows participate in the original KRONA collectives. AmgX uses a communicator containing the ranks that own rows. The runtime shares the native resources for that set of ranks and releases them after its matrices and solvers.
+
+The first application of a matrix or preparation of a solver uploads its graph and coefficients. Once uploaded, coefficient changes call `AMGX_matrix_replace_coefficients` and invalidate the cached solver setup. A new RHS reuses the existing setup. Values pass to the C API through device pointers. AmgX owns its uploaded storage and MPI exchanges. The blocking KRONA operations synchronize the transfer back to the assembly views.
+
+| Common option | AmgX selection |
+| --- | --- |
+| `GMRES`, `FGMRES` | Native GMRES, FGMRES. Right preconditioning. |
+| `CG`, `PCG` | Native PCG. Left preconditioning. |
+| `BICGSTAB`, `PBICGSTAB` | Native PBICGSTAB. Right preconditioning. |
+| `RELAXATION`, `BLOCK_JACOBI` | One block Jacobi sweep. |
+| `AMG` | One aggregation V-cycle with block Jacobi smoothing. |
+| `MULTICOLOR_GS`, `MULTICOLOR_SGS`, `MULTICOLOR_DILU` | Native multicolor relaxations. |
+| `NONE` | No preconditioner. |
+
+The module's initial comparison configuration is `method = "GMRES"`, `preconditioner = "RELAXATION"` and `verify_residual = true` in both FP64 builds. Use the same partitioned mesh, MPI rank count, initial state and stopping controls. `krona_flow_steady -vv` reports `linear true residual L2` and `linear=` wall time in milliseconds on the slowest rank. The timer includes graph upload or coefficient replacement, setup, iteration, solution transfer and residual verification. Record the first step separately from steady iterations so the one-time graph upload is visible.

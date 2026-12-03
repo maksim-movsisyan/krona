@@ -44,7 +44,7 @@ foreach(i RANGE "${last}")
 endforeach()
 
 # Native integration is optional; the core suite above has no Trilinos dependency.
-if(KRONA_ENABLE_TRILINOS)
+if(NOT KRONA_LINALG_BACKEND STREQUAL "NONE")
     add_executable(krona_test_scalar_transient_native test_native.cpp test_helpers.hpp)
     target_link_libraries(krona_test_scalar_transient_native PRIVATE krona_test_support krona::transport_scalar_transient krona::linalg)
     foreach(ranks IN ITEMS 1 2 3)

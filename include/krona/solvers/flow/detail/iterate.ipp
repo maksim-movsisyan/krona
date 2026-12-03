@@ -55,6 +55,7 @@ void Solver<Exec, Real, Properties, EOS, Storage>::solve_linear_update(Iteration
     const auto solved = linear_.solve_from_zero(rhs_, increment_, result.residual_norm, exec_);
     mpi::require(solved.converged, "Steady flow: linear solve did not converge");
     result.linear_iterations = solved.iterations;
+    if (solved.residual_checked) result.linear_residual_norm = solved.residual_norm;
     result.timings.linear_solve = timer.lap();
     detail::update_state<Real, Storage>(exec_, conserved_, increment_.read(exec_),
         detail::primitive_views(field_), eos_, static_cast<Real>(options_.pseudo_time.relaxation));

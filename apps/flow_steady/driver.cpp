@@ -78,6 +78,8 @@ void report_iteration(int index, const fs::IterationResult& iteration, mpi::Comm
                  program, norms[0], norms[1], norms[2], norms[3], norms[4]);
     if (iteration.linear_iterations) {
         std::fprintf(stderr, "KRONA %s: linear iterations %d\n", program, *iteration.linear_iterations);
+        if (iteration.linear_residual_norm)
+            std::fprintf(stderr, "KRONA %s: linear true residual L2 %.9e\n", program, *iteration.linear_residual_norm);
         std::fprintf(stderr,
             "KRONA %s: wall ms (rank max) total=%.3f fields=%.3f residual=%.3f jacobian=%.3f linear=%.3f update=%.3f\n\n",
             program, 1000 * maximum[0], 1000 * maximum[1], 1000 * maximum[2], 1000 * maximum[3],
