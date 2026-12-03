@@ -31,14 +31,12 @@ double exact(int row, int component, double factor) {
 }
 
 template<int Width, class Scalar, class Matrix>
-void check_solve(Matrix& matrix, const la::CsrInput& graph, int first, int total) {
+void check_solve(Matrix& matrix, const la::CsrInput& graph, int first, int total, la::SolverOptions options) {
     const auto comm = matrix.distribution().communicator();
     la::Vector<Scalar, Exec> exact_solution(matrix.distribution());
     la::Vector<Scalar, Exec> solution(matrix.distribution());
     la::Vector<Scalar, Exec> rhs(matrix.distribution());
     la::Vector<Scalar, Exec> product(matrix.distribution());
-    la::SolverOptions options;
-    options.preconditioner = "RELAXATION";
     options.verify_residual = true;
     options.maximum_iterations = 90;
     options.restart_length = 12;
@@ -122,7 +120,7 @@ void check_solve(Matrix& matrix, const la::CsrInput& graph, int first, int total
 }
 
 template<int Width, class Scalar>
-void run_system(mpi::CommView comm, bool empty_rank = false) {
+void run_system(mpi::CommView comm, const la::SolverOptions& options, bool empty_rank = false) {
     const int first = 4 * comm.rank();
     const int total = 4 * (empty_rank ? 1 : comm.size());
     std::vector<GO> owned;
@@ -139,21 +137,29 @@ void run_system(mpi::CommView comm, bool empty_rank = false) {
     const la::CsrPattern<Exec> pattern(distribution, graph);
     if constexpr (Width == 1) {
         la::CsrMatrix<Scalar, Exec> matrix(pattern);
-        check_solve<Width, Scalar>(matrix, graph, first, total);
+        check_solve<Width, Scalar>(matrix, graph, first, total, options);
     } else {
         la::BsrMatrix<Scalar, Exec> matrix(pattern, Width);
-        check_solve<Width, Scalar>(matrix, graph, first, total);
+        check_solve<Width, Scalar>(matrix, graph, first, total, options);
     }
 }
 
 void solve(const Exec&) {
     const auto comm = mpi::CommView::world();
     const la::Runtime runtime(comm);
-    run_system<1, double>(comm);
-    run_system<5, double>(comm);
-    run_system<1, float>(comm);
-    run_system<5, float>(comm);
-    if (comm.size() > 1) run_system<5, double>(comm, true);
+    la::SolverOptions options;
+    options.preconditioner = "RELAXATION";
+    run_system<1, double>(comm, options);
+    run_system<5, double>(comm, options);
+    run_system<1, float>(comm, options);
+    run_system<5, float>(comm, options);
+    if (comm.size() > 1) run_system<5, double>(comm, options, true);
+
+    options.preconditioner = "AMG";
+    run_system<5, double>(comm, options);
+    options.method = "AMG";
+    options.preconditioner = "NONE";
+    run_system<5, double>(comm, options);
 }
 
 } // namespace

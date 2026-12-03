@@ -405,8 +405,9 @@ The first application of a matrix or preparation of a solver uploads its graph a
 | `GMRES`, `FGMRES` | Native GMRES, FGMRES. Right preconditioning. |
 | `CG`, `PCG` | Native PCG. Left preconditioning. |
 | `BICGSTAB`, `PBICGSTAB` | Native PBICGSTAB. Right preconditioning. |
+| `method = "AMG"` with `preconditioner = "NONE"` | Standalone aggregation AMG. `maximum_iterations` limits the number of V-cycles. |
 | `RELAXATION`, `BLOCK_JACOBI` | One block Jacobi sweep. |
-| `AMG` | One aggregation V-cycle with block Jacobi smoothing. |
+| `preconditioner = "AMG"` | One aggregation V-cycle with block Jacobi smoothing. |
 | `MULTICOLOR_GS`, `MULTICOLOR_SGS`, `MULTICOLOR_DILU` | Native multicolor relaxations. |
 | `NONE` | No preconditioner. |
 

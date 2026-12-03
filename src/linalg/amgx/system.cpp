@@ -10,6 +10,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <string_view>
 #include <vector>
 
 namespace krona::linalg::amgx {
@@ -28,6 +29,13 @@ std::string absolute_tolerance(double tolerance) {
     const auto [end, error] = std::to_chars(buffer, buffer + sizeof(buffer), bound);
     mpi::require(error == std::errc{}, "AmgX: cannot format the solve tolerance");
     return "config_version=2,main:tolerance=" + std::string(buffer, end);
+}
+
+std::string aggregation_parameters(std::string_view scope) {
+    const std::string prefix = "," + std::string(scope) + ":";
+    return prefix + "algorithm=AGGREGATION" + prefix + "selector=SIZE_2" + prefix + "cycle=V" +
+        prefix + "presweeps=1" + prefix + "postsweeps=1" +
+        prefix + "smoother(smooth)=BLOCK_JACOBI,smooth:relaxation_factor=0.8" + prefix + "coarse_solver=NOSOLVER";
 }
 
 } // namespace
@@ -119,7 +127,7 @@ std::string solver_configuration(const SolverOptions& options) {
     if (method == "CG") method = "PCG";
     if (method == "BICGSTAB") method = "PBICGSTAB";
     const bool gmres = method == "GMRES" || method == "FGMRES";
-    mpi::require(gmres || method == "PCG" || method == "PBICGSTAB",
+    mpi::require(gmres || method == "PCG" || method == "PBICGSTAB" || method == "AMG",
                  "AmgX: unsupported linear solver " + options.method);
 
     std::string config = "config_version=2,solver(main)=" + method + ",main:norm=L2,main:use_scalar_norm=1"
@@ -128,8 +136,12 @@ std::string solver_configuration(const SolverOptions& options) {
     if (gmres) config += ",main:gmres_n_restart=" + std::to_string(options.restart_length);
 
     auto preconditioner = detail::upper_name(options.preconditioner);
-    if (preconditioner.empty() || preconditioner == "NONE" || preconditioner == "NOSOLVER")
-        return config + ",main:preconditioner=NOSOLVER";
+    const bool unpreconditioned = preconditioner.empty() || preconditioner == "NONE" || preconditioner == "NOSOLVER";
+    if (method == "AMG") {
+        mpi::require(unpreconditioned, "AmgX: standalone AMG requires preconditioner = NONE");
+        return config + aggregation_parameters("main");
+    }
+    if (unpreconditioned) return config + ",main:preconditioner=NOSOLVER";
     if (preconditioner == "RELAXATION") preconditioner = "BLOCK_JACOBI";
     const auto supported_side = method == "PCG" ? PreconditioningSide::Left : PreconditioningSide::Right;
     mpi::require(options.side == PreconditioningSide::Automatic || options.side == supported_side,
@@ -137,8 +149,7 @@ std::string solver_configuration(const SolverOptions& options) {
 
     std::string parameters;
     if (preconditioner == "AMG") {
-        parameters = ",prec:algorithm=AGGREGATION,prec:cycle=V,prec:presweeps=1,prec:postsweeps=1"
-                     ",prec:smoother(smooth)=BLOCK_JACOBI,smooth:relaxation_factor=0.8,prec:coarse_solver=NOSOLVER";
+        parameters = aggregation_parameters("prec");
     } else if (preconditioner == "BLOCK_JACOBI") {
         parameters = ",prec:relaxation_factor=1";
     } else if (preconditioner == "MULTICOLOR_SGS") {
