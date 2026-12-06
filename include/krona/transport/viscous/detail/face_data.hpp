@@ -1,17 +1,16 @@
 #pragma once
 
-#include <krona/boundary/physical/state.hpp>
 #include <krona/flow/flux.hpp>
+#include <krona/flow/primitive.hpp>
 #include <krona/numerics/viscous/flux.hpp>
 #include <krona/transport/properties/types.hpp>
 
 namespace krona::transport::viscous::detail {
 
 namespace law = numerics::viscous;
-namespace physical = boundary::physical;
 
 template<class R> using Vector = math::Vector3<R>;
-template<class R> using State = physical::Primitive<R, true>;
+template<class R> using State = flow::Primitive<R, true>;
 
 /// @brief Cartesian gradients at an evaluation point. Velocity component k is row k.
 template<class R>

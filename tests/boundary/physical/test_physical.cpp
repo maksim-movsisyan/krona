@@ -107,7 +107,7 @@ void thermodynamics_case(const Exec& exec)
         const thermo::ThermalConstantDensity<Real> liquid{1000,4200,273};
         result(0,8)=liquid.internal_energy(Real{300});result(0,9)=liquid.enthalpy(Real{100000},Real{300});
         const auto model=ph::Compressible{gas,ph::PerfectGasCharacteristics{}};
-        const ph::Primitive<Real,true> primitive{100000,{10,20,30},300};
+        const krona::flow::Primitive<Real,true> primitive{100000,{10,20,30},300};
         const auto restored=model.primitive(model.conservative(primitive));
         result(0,10)=restored.pressure;result(0,11)=restored.temperature;
     });
@@ -166,7 +166,7 @@ struct Capture {
     std::size_t column;
 
     KOKKOS_INLINE_FUNCTION void operator()(const krona::boundary::FaceContext<Real>& c,
-                                           const ph::Primitive<Real, true>& state) const {
+                                           const krona::flow::Primitive<Real, true>& state) const {
         const auto i = c.boundary_index;
         result(i, column) = state.pressure;
         result(i, column + 1) = state.temperature;
@@ -207,7 +207,7 @@ template<class T> concept HasTemperature=requires(T s){s.temperature;};
 void incompressible_case(const Exec& exec)
 {
     ph::Status<Exec> status(exec); status.begin_async();
-    static_assert(!HasTemperature<ph::Primitive<Real,false>>);
+    static_assert(!HasTemperature<krona::flow::Primitive<Real,false>>);
     const auto m=fixture();krona::mesh::device::MeshStorage<Exec> mesh(m,{.data=selection},exec);
     const auto model=ph::Incompressible<thermo::ConstantDensity<Real>>{{1000}};
     krona::boundary::BoundaryLayout<Exec,Real> manager_layout(m,mesh.view(),exec);
@@ -261,11 +261,11 @@ struct WrappedGasEOS {
 struct WrappedCharacteristics {
     template<class R>
     KOKKOS_INLINE_FUNCTION auto inlet(const WrappedGasEOS& eos,const krona::boundary::FaceContext<R>& c,
-        ph::Primitive<R,true> s,ph::TotalConditionsInlet<R> data) const
+        krona::flow::Primitive<R,true> s,ph::TotalConditionsInlet<R> data) const
     { return ph::PerfectGasCharacteristics{}.inlet(eos.implementation,c,s,data); }
     template<class R>
     KOKKOS_INLINE_FUNCTION auto outlet(const WrappedGasEOS& eos,const krona::boundary::FaceContext<R>& c,
-        ph::Primitive<R,true> s,R p) const
+        krona::flow::Primitive<R,true> s,R p) const
     { return ph::PerfectGasCharacteristics{}.outlet(eos.implementation,c,s,p); }
 };
 
@@ -307,8 +307,8 @@ void extension_case(const Exec& exec)
 }
 
 struct NearStagnationOutlet : ph::PerfectGasCharacteristics {
-    KOKKOS_INLINE_FUNCTION ph::Primitive<Real, true> outlet(const Gas& eos,
-        const krona::boundary::FaceContext<Real>&, ph::Primitive<Real, true> inside, Real pressure) const {
+    KOKKOS_INLINE_FUNCTION krona::flow::Primitive<Real, true> outlet(const Gas& eos,
+        const krona::boundary::FaceContext<Real>&, krona::flow::Primitive<Real, true> inside, Real pressure) const {
         const Real sound_speed = eos.from_pT(inside.pressure, inside.temperature).sound_speed;
         inside.pressure = pressure;
         inside.velocity.x = -Real{4} * Kokkos::epsilon_v<Real> * sound_speed;
@@ -323,7 +323,7 @@ void characteristic_case(const Exec& exec)
     const auto model=gas_model();
     Kokkos::parallel_for("test/characteristics",Kokkos::RangePolicy<Exec>(exec,0,1),KOKKOS_LAMBDA(int) {
         krona::boundary::FaceContext<Real> c;c.nx=1;c.distance=1;
-        const ph::Primitive<Real,true> inside{100000,{100,20,30},300};
+        const krona::flow::Primitive<Real,true> inside{100000,{100,20,30},300};
         const auto qi=model.thermodynamic(inside);
 
         // Subsonic outflow retains the outgoing entropy, acoustic invariant and tangential velocity.
@@ -340,7 +340,7 @@ void characteristic_case(const Exec& exec)
         result(0,7)=ph::evaluate_face(ph::PressureOutlet<Real>{90000,{}},c,sup,model).pressure;
 
         // Derive reservoir data from a known inlet state so recovered static values are independent references.
-        const ph::Primitive<Real,true> input{100000,{-100,0,0},300};
+        const krona::flow::Primitive<Real,true> input{100000,{-100,0,0},300};
         const Real T0=input.temperature+input.velocity.norm2()/(Real{2}*model.eos.cp());
         const Real p0=input.pressure*Kokkos::pow(T0/input.temperature,model.eos.gamma/(model.eos.gamma-Real{1}));
         const ph::TotalConditionsInlet<Real> specified{p0,T0,{-1,0,0},false};
@@ -358,7 +358,7 @@ void characteristic_case(const Exec& exec)
         ph::PressureOutlet<Real> reverse{90000,{}};
         reverse.backflow.mode=ph::BackflowMode::TotalConditions;reverse.backflow.reservoir=specified;
         result(0,15)=ph::evaluate_face(reverse,c,input,model).velocity.x;
-        const ph::Primitive<Real,true> cold{100000,{-100,0,0},100};
+        const krona::flow::Primitive<Real,true> cold{100000,{-100,0,0},100};
         const auto sonic=ph::evaluate_face(ph::TotalConditionsInlet<Real>{200000,1000,{-1,0,0},true},c,cold,model);
         result(0,16)=sonic.velocity.x/model.thermodynamic(sonic).sound_speed;
 
@@ -366,14 +366,14 @@ void characteristic_case(const Exec& exec)
         const ph::Incompressible<thermo::ThermalConstantDensity<Real>,true> liquid{{1000,4200,273}};
         ph::PressureOutlet<Real> pressure{-10,{}};pressure.backflow.mode=ph::BackflowMode::DirectionTemperature;
         const Real inv=Real{1}/Kokkos::sqrt(Real{2});pressure.backflow.direction={-inv,inv,0};pressure.backflow.temperature=290;
-        const auto back=ph::evaluate_face(pressure,c,ph::Primitive<Real,true>{0,{-3,4,0},300},liquid);
+        const auto back=ph::evaluate_face(pressure,c,krona::flow::Primitive<Real,true>{0,{-3,4,0},300},liquid);
         result(0,17)=back.velocity.x;result(0,18)=back.velocity.y;result(0,19)=back.temperature;result(0,20)=back.pressure;
         const ph::SupersonicInlet<Real> mach{100000,300,{},2,{-1,0,0}};
         const auto imposed=ph::evaluate_face(mach,c,input,model);
         result(0,21)=imposed.velocity.x/model.thermodynamic(imposed).sound_speed;
 
         // The reconstructed ramp trace has a tiny negative normal velocity at an outgoing boundary.
-        const ph::Primitive<Real, true> ramp{static_cast<Real>(2398.21987606),
+        const krona::flow::Primitive<Real, true> ramp{static_cast<Real>(2398.21987606),
             {static_cast<Real>(-2.84217094304e-14), 20, 0}, static_cast<Real>(318.564935526)};
         const ph::PressureOutlet<Real> ramp_outlet{static_cast<Real>(1669.4394), {}};
         const auto ramp_face = ph::evaluate_face(ramp_outlet, c, ramp, model);
@@ -503,7 +503,7 @@ void empty_case(const Exec& exec)
 struct TimedWall {
     template<class R, class Model, class Law, class Correction, class Errors>
     KOKKOS_INLINE_FUNCTION auto face(const krona::boundary::FaceContext<R>& c,
-        ph::Primitive<R, Model::thermal> inside, const Model& model, const Law& law,
+        krona::flow::Primitive<R, Model::thermal> inside, const Model& model, const Law& law,
         const Correction& correction, const Errors& errors) const {
         return ph::evaluate_face(ph::AdiabaticWall<R>{{c.time, 0, 0}}, c, inside, model, law, correction, errors);
     }
@@ -545,7 +545,7 @@ struct RejectDevice {
     KOKKOS_INLINE_FUNCTION void operator()(int) const
     {
         krona::boundary::FaceContext<Real> c;c.nx=1;c.distance=1;
-        ph::Primitive<Real,true> s{100000,{-100,0,0},300};
+        krona::flow::Primitive<Real,true> s{100000,{-100,0,0},300};
         if constexpr (Which==0) (void)ph::evaluate_face(ph::PressureOutlet<Real>{90000,{}},c,s,model);
         if constexpr (Which==1) (void)ph::evaluate_face(ph::SupersonicInlet<Real>{100000,300,{-10,0,0}},c,s,model);
         if constexpr (Which==2) (void)ph::evaluate_face(ph::TotalConditionsInlet<Real>{200000,400,{1,0,0},false},c,s,model);

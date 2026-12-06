@@ -230,7 +230,7 @@ The conservative energy must use the same reference as the EOS. Do not assume ev
 |---|---|
 | Direct acoustic-state evaluation | `from_pT()` and/or `from_rhoe()` for the operation being performed. |
 | `boundary::physical::Compressible<EOS>` | `validate()`, `from_pT()` and `from_rhoe()`. The default is `NoCharacteristics`; pressure-outlet and total-condition-inlet assignment require a compatible characteristic policy. |
-| Custom boundary characteristic policy | Host `validate(const EOS&)`; device-callable `inlet(eos, context, inside, TotalConditionsInlet<S>)` and `outlet(eos, context, inside, pressure)`, returning `Primitive<S,true>`. Implement the physically appropriate closure for that EOS. |
+| Custom boundary characteristic policy | Host `validate(const EOS&)`; device-callable `inlet(eos, context, inside, TotalConditionsInlet<S>)` and `outlet(eos, context, inside, pressure)`, returning `flow::Primitive<S, true>`. Implement the physically appropriate closure for that EOS. |
 | Supplied `PerfectGasCharacteristics` | Compatible `IdealGas<Real>`. Uses `gamma`, `gas_constant`, `from_pT`, `from_ps`, and `from_hs`; validation accepts the concrete ideal-gas type. Adding similarly named members does not make an arbitrary EOS compatible. |
 | `boundary::physical::Incompressible<Material, Thermal>` | Host `validate()` and device-callable `density(S)`. Thermal mode passes temperature; nonthermal mode passes zero. The wrapper does not require the acoustic API or the thermal material's energy helpers. |
 | `numerics::riemann` state adapters | Generic `from_pT()` uses the EOS's `(p,T)` conversion; generic `from_conservative()` uses `(rho,e)`. They consume density, pressure, specific internal energy and sound speed from the result. |
@@ -239,7 +239,7 @@ The conservative energy must use the same reference as the EOS. Do not assume ev
 | Heat capacities / transport properties | `cp()` is not part of `AcousticEOS`. Pass the required heat-capacity law/value to the transport-property model explicitly. |
 | Derivative-based algorithms | Add `rhoe_derivatives()` only when needed. The provided derivative struct is available, but this capability is not required by `AcousticEOS`. |
 
-For a custom characteristic policy, `context` is `boundary::FaceContext<S>`, and `inside` and both results are `boundary::physical::Primitive<S, true>`. The EOS is passed as `const EOS&`. Additional EOS inversions are required only if that policy's implementation uses them.
+For a custom characteristic policy, `context` is `boundary::FaceContext<S>`, and `inside` and both results are `flow::Primitive<S, true>`. The EOS is passed as `const EOS&`. Additional EOS inversions are required only if that policy's implementation uses them.
 
 `IdealGas` has specialized Riemann adapters that avoid entropy/logarithm evaluation. They return invalid-state markers for rejected inputs rather than calling the full EOS's aborting conversion. Generic adapters retain the custom EOS's own domain/error behaviour. The `ShiftedIdealGas` example takes the generic path and is incompatible with the supplied `Roe` energy relation.
 

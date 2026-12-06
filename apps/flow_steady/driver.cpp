@@ -161,7 +161,7 @@ int solve(const Options& options, mpi::CommView comm) {
 
     const auto& initial = config.initial;
     constexpr auto invalid = "Steady flow: initial state is unrepresentable";
-    const ph::Primitive<Real, true> reference{compute_value(initial.pressure, invalid),
+    const flow::Primitive<Real, true> reference{compute_value(initial.pressure, invalid),
           {compute_value(initial.velocity[0], invalid),     
                      compute_value(initial.velocity[1], invalid),
                      compute_value(initial.velocity[2], invalid)},

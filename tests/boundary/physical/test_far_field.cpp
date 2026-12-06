@@ -18,7 +18,7 @@ namespace tp = krona::transport::properties;
 using Real = krona::ComputeReal;
 using Space = Exec::memory_space;
 using Gas = krona::thermodynamics::IdealGas<Real>;
-using State = ph::Primitive<Real, true>;
+using State = krona::flow::Primitive<Real, true>;
 using Model = ph::Compressible<Gas, ph::PerfectGasCharacteristics>;
 
 void characteristics(const Exec& exec) {

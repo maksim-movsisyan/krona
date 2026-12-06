@@ -1,8 +1,9 @@
 #pragma once
 
-#include <krona/boundary/physical/state.hpp>
+#include <krona/boundary/context.hpp>
 #include <krona/fields/fields_view.hpp>
 #include <krona/fields/component.hpp>
+#include <krona/flow/primitive.hpp>
 #include <Kokkos_NumericTraits.hpp>
 #include <krona/mpi/error.hpp>
 #include <type_traits>
@@ -58,8 +59,8 @@ struct PrimitiveViews {
     /// @tparam Real Floating-point type used by the boundary calculation.
     /// @param i Local cell or extended-field index.
     template<class Real>
-    KOKKOS_INLINE_FUNCTION Primitive<Real, thermal> read(std::size_t i) const {
-        Primitive<Real, thermal> s;
+    KOKKOS_INLINE_FUNCTION flow::Primitive<Real, thermal> read(std::size_t i) const {
+        flow::Primitive<Real, thermal> s;
         s.pressure = static_cast<Real>(pressure(i));
         s.velocity = {static_cast<Real>(u(i)),static_cast<Real>(v(i)),static_cast<Real>(w(i))};
         if constexpr (thermal) s.temperature = static_cast<Real>(temperature(i));
@@ -70,7 +71,7 @@ struct PrimitiveViews {
     /// @tparam Real Floating-point type of the computed state.
     /// @param s State to check against all destination component types.
     template<class Real>
-    KOKKOS_INLINE_FUNCTION bool can_store(const Primitive<Real,thermal>& s) const {
+    KOKKOS_INLINE_FUNCTION bool can_store(const flow::Primitive<Real,thermal>& s) const {
         bool ok = detail::representable<typename P::non_const_value_type>(s.pressure) &&
             detail::representable<typename U::non_const_value_type>(s.velocity.x) &&
             detail::representable<typename V::non_const_value_type>(s.velocity.y) &&
@@ -84,7 +85,7 @@ struct PrimitiveViews {
     /// @param i Extended-field index to write.
     /// @param s State to convert into the component storage types.
     template<class Real>
-    KOKKOS_INLINE_FUNCTION void write(std::size_t i, const Primitive<Real, thermal>& s) const {
+    KOKKOS_INLINE_FUNCTION void write(std::size_t i, const flow::Primitive<Real, thermal>& s) const {
         pressure(i) = static_cast<typename P::non_const_value_type>(s.pressure);
         u(i) = static_cast<typename U::non_const_value_type>(s.velocity.x);
         v(i) = static_cast<typename V::non_const_value_type>(s.velocity.y);

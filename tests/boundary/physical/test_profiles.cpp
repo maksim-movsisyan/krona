@@ -88,7 +88,7 @@ struct Capture {
     std::size_t column;
 
     KOKKOS_INLINE_FUNCTION void operator()(const bc::FaceContext<R>& c,
-                                           const ph::Primitive<R, true>& state) const {
+                                           const krona::flow::Primitive<R, true>& state) const {
         const auto b = c.boundary_index;
         values(b, column) = state.pressure;
         values(b, column + 1) = state.velocity.x;
@@ -190,7 +190,7 @@ void direct_factories(const Exec& exec)
     Kokkos::parallel_for("test/physical_factory_device",Kokkos::RangePolicy<Exec>(exec,0,1),KOKKOS_LAMBDA(int) {
         bc::FaceContext<T> c;c.nx=1;c.distance=1;c.area=1;c.time=2;c.x=1;c.y=T{0.5};
         const auto model=ph::Compressible{thermo::IdealGas<T>{},ph::PerfectGasCharacteristics{}};
-        ph::Primitive<T,true> inside{100000,{100,20,30},300};
+        krona::flow::Primitive<T,true> inside{100000,{100,20,30},300};
         const auto outlet=ph::evaluate_face(ph::pressure_outlet<T>(pr::Constant<T>{90000}),c,inside,model);
         const auto base=ph::evaluate_face(ph::PressureOutlet<T>{90000,{}},c,inside,model);
         difference(0,0)=outlet.pressure-base.pressure;difference(0,1)=outlet.velocity.x-base.velocity.x;
@@ -255,7 +255,7 @@ void tabulated_case(const Exec& exec)
     bc::FaceContext<R> context;
     context.nx = 1;
     context.distance = 2;
-    const ph::Primitive<R, true> inside{100000, {-50, 0, 0}, 300};
+    const krona::flow::Primitive<R, true> inside{100000, {-50, 0, 0}, 300};
     const ph::SupersonicInlet<R> inlet{120000, 280, {}, 4, {-1, 0, 0}};
     const auto reference_inlet = ph::evaluate_face(inlet, context, inside, Model{});
     near(snapshot(exec, fields.u)(5), reference_inlet.velocity.x, tol, "CSV Mach number selects the inlet velocity");
@@ -372,7 +372,7 @@ void mechanical_projection_case(const Exec& exec)
     Array output("mirror",2);
     Kokkos::parallel_for("test/mechanical_projection",Kokkos::RangePolicy<Exec>(exec,0,1),KOKKOS_LAMBDA(int){
         bc::FaceContext<R> c;c.nx=1;c.distance=1;
-        const ph::Primitive<R,true> inside{100000,{100,20,30},300};
+        const krona::flow::Primitive<R,true> inside{100000,{100,20,30},300};
         const auto wall=ph::heat_flux_wall<R>(UnusedThermal{},ph::Vector<R>{});
         const auto iso=ph::isothermal_wall<R>(UnusedThermal{},ph::Vector<R>{});
         const auto a=krona::transport::euler::PreparedExterior{}(c,wall,inside,inside,Model{});
@@ -509,7 +509,7 @@ void output_case(const Exec& exec)
 /// @brief Reports an explicit state error through the manager-provided error sink.
 struct CheckedCustom {
     template<class Real, class Model, class Law, class Correction, class Errors>
-    KOKKOS_INLINE_FUNCTION auto face(const bc::FaceContext<Real>&, ph::Primitive<Real, Model::thermal> inside,
+    KOKKOS_INLINE_FUNCTION auto face(const bc::FaceContext<Real>&, krona::flow::Primitive<Real, Model::thermal> inside,
                                      const Model&, const Law&, const Correction&, const Errors& errors) const {
         errors.fail(ph::Error::State, "Custom boundary rejected its state");
         return inside;

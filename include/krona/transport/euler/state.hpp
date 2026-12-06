@@ -1,5 +1,5 @@
 #pragma once
-#include <krona/boundary/physical/state.hpp>
+#include <krona/flow/primitive.hpp>
 #include <krona/numerics/riemann/eos.hpp>
 #include <Kokkos_Array.hpp>
 
@@ -8,7 +8,7 @@ namespace krona::transport::euler {
 namespace detail {
 
 template<class R>
-KOKKOS_INLINE_FUNCTION bool primitive_valid(boundary::physical::Primitive<R,true> q) {
+KOKKOS_INLINE_FUNCTION bool primitive_valid(flow::Primitive<R,true> q) {
     return Kokkos::isfinite(q.pressure)&&q.pressure>R{0}&&Kokkos::isfinite(q.temperature)&&q.temperature>R{0}&&
         Kokkos::isfinite(q.velocity.x)&&Kokkos::isfinite(q.velocity.y)&&Kokkos::isfinite(q.velocity.z);
 }
@@ -23,14 +23,14 @@ KOKKOS_INLINE_FUNCTION bool state_valid(numerics::riemann::State<R> q) {
 // Check pressure, temperature and velocity before calling a potentially expensive EOS.
 template<class R, class StateLaw>
 KOKKOS_INLINE_FUNCTION numerics::riemann::State<R> prepare_state(const StateLaw& law,
-                                                                 boundary::physical::Primitive<R, true> primitive) {
+                                                                 flow::Primitive<R, true> primitive) {
     if (!primitive_valid(primitive)) return {};
     return law(primitive);
 }
 
 template<class R>
 KOKKOS_INLINE_FUNCTION auto primitive(const Kokkos::Array<R,5>& a)
-{ return boundary::physical::Primitive<R,true>{a[0],{a[1],a[2],a[3]},a[4]}; }
+{ return flow::Primitive<R,true>{a[0],{a[1],a[2],a[3]},a[4]}; }
 
 } // namespace detail
 
@@ -58,7 +58,7 @@ struct Thermodynamics {
     /// @tparam R Scalar type of the input and resulting state.
     /// @param q Pressure, Cartesian velocity and absolute temperature.
     template<class R>
-    KOKKOS_INLINE_FUNCTION numerics::riemann::State<R> operator()(boundary::physical::Primitive<R,true> q) const {
+    KOKKOS_INLINE_FUNCTION numerics::riemann::State<R> operator()(flow::Primitive<R,true> q) const {
         if(!detail::primitive_valid(q) || !domain(eos,q)) return {};
         return numerics::riemann::from_pT(eos, q.pressure, q.temperature, q.velocity);
     }

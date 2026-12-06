@@ -1,13 +1,13 @@
 #pragma once
 
-#include <krona/boundary/physical/state.hpp>
+#include <krona/flow/primitive.hpp>
 #include <krona/flow/flux.hpp>
 #include <krona/math/matrix5.hpp>
 
 namespace krona::transport::detail {
 
 template<class R>
-KOKKOS_INLINE_FUNCTION auto primitive_array(boundary::physical::Primitive<R, true> q)
+KOKKOS_INLINE_FUNCTION auto primitive_array(flow::Primitive<R, true> q)
 { return Kokkos::Array<R, 5>{q.pressure, q.velocity.x, q.velocity.y, q.velocity.z, q.temperature}; }
 
 template<class R>

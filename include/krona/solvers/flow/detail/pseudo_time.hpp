@@ -1,6 +1,6 @@
 #pragma once
 
-#include <krona/boundary/physical/state.hpp>
+#include <krona/flow/primitive.hpp>
 #include <krona/mesh/device/aux_view.hpp>
 #include <krona/numerics/riemann/types.hpp>
 #include <krona/thermodynamics/state.hpp>
@@ -9,12 +9,11 @@
 
 namespace krona::solvers::flow::detail {
 
-namespace ph = boundary::physical;
 namespace ri = numerics::riemann;
 
 struct InviscidScale {
     template<class R>
-    KOKKOS_INLINE_FUNCTION R operator()(ph::Primitive<R, true>, const thermodynamics::AcousticState<R>&) const {
+    KOKKOS_INLINE_FUNCTION R operator()(krona::flow::Primitive<R, true>, const thermodynamics::AcousticState<R>&) const {
         return R{0};
     }
 };
@@ -26,7 +25,7 @@ struct DiffusiveScale {
     Real cv;
     Real bulk;
 
-    KOKKOS_INLINE_FUNCTION Real operator()(ph::Primitive<Real, true> state,
+    KOKKOS_INLINE_FUNCTION Real operator()(krona::flow::Primitive<Real, true> state,
                                            const thermodynamics::AcousticState<Real>& thermo) const {
         const auto coefficients = properties.template evaluate<Real>(state);
         if (!coefficients.valid())

@@ -2,6 +2,7 @@
 
 #include <krona/boundary/physical/conditions.hpp>
 #include <krona/boundary/physical/status.hpp>
+#include <krona/flow/primitive.hpp>
 
 #include <type_traits>
 
@@ -60,7 +61,7 @@ KOKKOS_INLINE_FUNCTION constexpr const char* incompatible_model(std::type_identi
 
 template<class Real, class Model>
 inline constexpr bool has_far_field = Model::compressible && Model::thermal &&
-    requires(const Model& model, FaceContext<Real> context, Primitive<Real, true> inside, FarField<Real> condition) {
+    requires(const Model& model, FaceContext<Real> context, flow::Primitive<Real, true> inside, FarField<Real> condition) {
         model.characteristics.far_field(model.eos, context, inside, condition, AbortErrors{});
     };
 
@@ -251,8 +252,8 @@ KOKKOS_INLINE_FUNCTION bool prepare_parameters(C& condition, const Model& model,
 /// @param errors Receives any failure.
 /// @param code Distinguishes invalid interior input from an invalid result.
 template<class Real, bool Thermal, class Model, class Errors>
-KOKKOS_INLINE_FUNCTION bool valid_state(const Primitive<Real, Thermal>& state, const Model&, const Errors& errors,
-                                       Error code) {
+KOKKOS_INLINE_FUNCTION bool valid_state(const flow::Primitive<Real, Thermal>& state, const Model&, const Errors& errors,
+                                        Error code) {
     bool valid = Kokkos::isfinite(state.pressure) && math::isfinite(state.velocity);
     if constexpr (Model::compressible)
         valid = valid && state.pressure > Real{0};

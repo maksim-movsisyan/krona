@@ -2,7 +2,7 @@
 
 #include "cli.hpp"
 
-#include <krona/boundary/physical/state.hpp>
+#include <krona/flow/primitive.hpp>
 
 #include <Kokkos_MathematicalFunctions.hpp>
 
@@ -12,7 +12,7 @@ namespace krona::apps::flow_steady {
 template<class Real>
 struct InitialField {
     Case problem;
-    boundary::physical::Primitive<Real, true> reference;
+    flow::Primitive<Real, true> reference;
 
     KOKKOS_INLINE_FUNCTION auto operator()(Real x, Real /*y*/, Real /*z*/) const {
         auto state = reference;

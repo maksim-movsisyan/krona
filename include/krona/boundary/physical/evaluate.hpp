@@ -25,7 +25,7 @@ namespace krona::boundary::physical {
 template<class Condition, class Real, class Model, class Law = scalar::NoFluxLaw,
          class Correction = Corrections<>, class Errors = detail::AbortErrors>
 KOKKOS_INLINE_FUNCTION auto evaluate_face(const Condition& condition, const FaceContext<Real>& c,
-                                          Primitive<Real, Model::thermal> inside, const Model& model,
+                                          flow::Primitive<Real, Model::thermal> inside, const Model& model,
                                           const Law& law = {}, const Correction& correction = {},
                                           const Errors& errors = {}) {
     auto numeric = sample_condition(condition, c);

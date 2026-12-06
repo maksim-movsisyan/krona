@@ -1,11 +1,16 @@
-# Conservative flow states
+# Flow states and fluxes
 
-Include `<krona/flow/conservative.hpp>` or link `krona::flow` in CMake. The header uses `math::Vector3<Scalar>` for Cartesian velocity and momentum.
+Link `krona::flow` in CMake and include the header for the type or conversion you use.
 
-| Type | Values |
-|---|---|
-| `flow::Conservative<Scalar>` | Mass, momentum and total energy per unit volume |
-| `flow::InternalEnergyState<Scalar>` | Mass density, velocity and internal energy per unit mass |
+| Type | Header | Values |
+|---|---|---|
+| `flow::Primitive<Real, false>` | `<krona/flow/primitive.hpp>` | Pressure and Cartesian velocity |
+| `flow::Primitive<Real, true>` | `<krona/flow/primitive.hpp>` | Pressure, Cartesian velocity and absolute temperature |
+| `flow::Conservative<Real>` | `<krona/flow/conservative.hpp>` | Mass, momentum and total energy per unit volume |
+| `flow::InternalEnergyState<Real>` | `<krona/flow/conservative.hpp>` | Mass density, velocity and internal energy per unit mass |
+| `flow::Flux<Real>` | `<krona/flow/flux.hpp>` | Mass, momentum and total energy flux through a face |
+
+`Primitive` stores values at one location. The flow model defines the pressure convention and the EOS domain. Physical boundary conditions and transport operators use the same type for cell values and face traces. Velocity and momentum use `math::Vector3<Real>`.
 
 ## Contents
 

@@ -47,11 +47,11 @@ Pass a device-copyable molecular property model. In viscous mode its `evaluate<R
 This example uses a viscous ideal gas with constant transport coefficients. It assumes a prepared mesh, finalized boundary manager configured with the same gas, and writable fields sized as above. `Exec` is the execution space of `exec` and `Real` is the chosen arithmetic type.
 
 ```cpp
+#include <krona/flow/primitive.hpp>
 #include <krona/solvers/flow/solver.hpp>
 #include <krona/transport/properties/properties.hpp>
 
 namespace fs = krona::solvers::flow;
-namespace ph = krona::boundary::physical;
 namespace tp = krona::transport::properties;
 
 // In the caller's setup code
@@ -74,7 +74,7 @@ const std::optional<Solver::GradientPack> gradients{
 Solver solver(host, mesh, connectivity, geometry, halo_plan,
               conserved, primitives, gradients, gas, properties, options, comm, exec);
 solver.initialize(KOKKOS_LAMBDA(Real, Real, Real) {
-    return ph::Primitive<Real, true>{Real{100000}, {Real{0}, Real{0}, Real{0}}, Real{300}};
+    return krona::flow::Primitive<Real, true>{Real{100000}, {Real{0}, Real{0}, Real{0}}, Real{300}};
 });
 const auto result = solver.solve_steady(boundary);
 ```

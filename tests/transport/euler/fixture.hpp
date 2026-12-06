@@ -32,7 +32,7 @@ using Boundary=ph::Manager<Model,Exec,R>;
 inline Gas gas(){Gas g;g.gas_constant=R{1};return g;}
 
 /// @brief Supplies a constant or affine pressure/velocity/temperature reference state.
-inline ph::Primitive<R,true> profile(double x,bool affine=false)
+inline krona::flow::Primitive<R,true> profile(double x,bool affine=false)
 {
     return {static_cast<R>(1.+(affine?0.1*x:0.)),{static_cast<R>(3.+(affine?0.2*x:0.)),0,0},static_cast<R>(1.+(affine?0.05*x:0.))};
 }

@@ -18,7 +18,7 @@ struct ExteriorErrors {
 
 template<class C, class R, class Model, class Law, class Correction>
 KOKKOS_INLINE_FUNCTION auto evaluated_exterior(const C& condition, const boundary::FaceContext<R>& context,
-                                               boundary::physical::Primitive<R, true> inside, const Model& model,
+                                               flow::Primitive<R, true> inside, const Model& model,
                                                const Law& law, const Correction& correction) {
     bool invalid = false;
     auto exterior = boundary::physical::evaluate_exterior(condition, context, inside, model,
@@ -43,8 +43,8 @@ struct PreparedExterior {
     /// @param model Supplies the EOS and physical boundary policies.
     template<class R,class C,class Model>
     KOKKOS_INLINE_FUNCTION auto operator()(const boundary::FaceContext<R>& context, const C& condition,
-                                           boundary::physical::Primitive<R,true> inside,
-                                           boundary::physical::Primitive<R,true> face, const Model& model) const {
+                                           flow::Primitive<R,true> inside,
+                                           flow::Primitive<R,true> face, const Model& model) const {
         namespace physical=boundary::physical;
         if constexpr (physical::has_prepared_exterior<C>)
             return face;
@@ -73,8 +73,8 @@ struct EvaluatedExterior {
     /// @param model Supplies the EOS and physical boundary policies.
     template<class R,class C,class Model>
     KOKKOS_INLINE_FUNCTION auto operator()(const boundary::FaceContext<R>& context, const C& condition,
-                                           boundary::physical::Primitive<R,true> inside,
-                                           [[maybe_unused]] boundary::physical::Primitive<R, true> face,
+                                           flow::Primitive<R,true> inside,
+                                           [[maybe_unused]] flow::Primitive<R, true> face,
                                            const Model& model) const {
         return detail::evaluated_exterior(condition, context, inside, model, law, correction);
     }

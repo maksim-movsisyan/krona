@@ -198,7 +198,7 @@ void boundary_blocks(const Exec& exec, Grid& grid)
         auto T = fields.temperature.create_host_buffer();
         auto u = fields.velocity.create_host_buffer();
         for (std::size_t cell = 0; cell < fields.pressure.size(); ++cell) {
-            ph::Primitive<R, true> w{R{1}, {R{2} / R{5}, R{1} / R{10}, -R{1} / R{10}}, R{1}};
+            krona::flow::Primitive<R, true> w{R{1}, {R{2} / R{5}, R{1} / R{10}, -R{1} / R{10}}, R{1}};
             if (cell < grid.host.cell_gid.size()) {
                 const auto state = ri::conservative(law(w));
                 const auto d = direction(grid.host.cell_gid[cell]);

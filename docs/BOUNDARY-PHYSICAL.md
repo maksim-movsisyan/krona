@@ -29,7 +29,7 @@
 | `evaluate_exterior()` (`inviscid/evaluate.hpp`) | Computes one exterior state from the interior trace for the numerical flux. |
 | `Status<Exec>` | Owns reusable device flags and a host mirror for explicitly checked submissions. |
 
-`Primitive<Real, false>` contains pressure and velocity; `Primitive<Real, true>` also contains temperature. States remain in this module. `Vector<Real>` and `Matrix<Real>` name the common `math::Vector3` and `math::Matrix3` types.
+The boundary evaluators use [`flow::Primitive<Real, Thermal>`](FLOW.md). Set `Thermal` to `Model::thermal` to match the model. `boundary::physical::Vector<Real>` and `Matrix<Real>` name the common `math::Vector3` and `math::Matrix3` types.
 
 | State | Meaning |
 | --- | --- |
@@ -62,6 +62,7 @@ Assume active MPI/Kokkos and a prepared `host_mesh`:
 ```cpp
 #include <krona/boundary/physical/manager.hpp>
 #include <krona/fields/field_storage.hpp>
+#include <krona/flow/primitive.hpp>
 #include <krona/mesh/device/mesh_storage.hpp>
 #include <krona/transport/diffusion/isotropic.hpp>
 
@@ -74,7 +75,7 @@ using Storage = krona::StorageReal;
 using Space = typename Exec::memory_space;
 using Model = ph::Compressible<krona::thermodynamics::IdealGas<Real>,
                                ph::PerfectGasCharacteristics>;
-using State = ph::Primitive<Real, Model::thermal>;
+using State = krona::flow::Primitive<Real, Model::thermal>;
 ```
 
 Create one layout, configure the manager and bind extended fields:
@@ -342,7 +343,7 @@ struct ConvectiveWall {
     { krona::mpi::require(M::thermal && valid_parameters(), "ConvectiveWall: invalid model or parameters"); }
     template<class M, class Law, class Correction, class Errors>
     KOKKOS_INLINE_FUNCTION auto face(const bc::FaceContext<Real>& c,
-        ph::Primitive<Real, M::thermal> inside, const M& model,
+        krona::flow::Primitive<Real, M::thermal> inside, const M& model,
         const Law& law, const Correction& correction, const Errors& errors) const
     {
         if constexpr (!M::thermal) {
@@ -367,7 +368,7 @@ struct ConvectiveWall {
 
     template<class M, class Law, class Correction, class Errors>
     KOKKOS_INLINE_FUNCTION auto exterior(const bc::FaceContext<Real>& c,
-        ph::Primitive<Real, M::thermal> inside, const M& model,
+        krona::flow::Primitive<Real, M::thermal> inside, const M& model,
         const Law& law, const Correction& correction, const Errors& errors) const
     {
         return ph::evaluate_exterior(ph::AdiabaticWall<Real>{}, c, inside, model, law, correction, errors);

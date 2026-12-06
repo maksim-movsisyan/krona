@@ -200,7 +200,7 @@ void distributed(const Exec& exec)
     const auto state = [&](int rank) {
         const auto base = static_cast<std::size_t>(rank) * 5;
         const auto stored = [&](std::size_t c) { return static_cast<R>(static_cast<S>(gathered[base + c])); };
-        return law(ph::Primitive<R, true>{stored(0), {stored(1), stored(2), stored(3)}, stored(4)});
+        return law(krona::flow::Primitive<R, true>{stored(0), {stored(1), stored(2), stored(3)}, stored(4)});
     };
     const auto left=comm.rank()==0?solver(law(profile(0.,true)),state(0),ri::Vector<R>{1,0,0}).flux:
         solver(state(comm.rank()-1),state(comm.rank()),ri::Vector<R>{1,0,0}).flux;
@@ -251,13 +251,13 @@ void partition_algebra(const Exec& exec)
 /// @brief Returns an exterior pressure depending on the face evaluation time.
 struct TimeBoundary {
     template<class T, class Model, class Law, class Correction, class Errors>
-    KOKKOS_INLINE_FUNCTION auto face(const krona::boundary::FaceContext<T>&, ph::Primitive<T, true> inside,
+    KOKKOS_INLINE_FUNCTION auto face(const krona::boundary::FaceContext<T>&, krona::flow::Primitive<T, true> inside,
                                      const Model&, const Law&, const Correction&, const Errors&) const {
         return inside;
     }
 
     template<class T, class Model, class Law, class Correction, class Errors>
-    KOKKOS_INLINE_FUNCTION auto exterior(const krona::boundary::FaceContext<T>& c, ph::Primitive<T, true> inside,
+    KOKKOS_INLINE_FUNCTION auto exterior(const krona::boundary::FaceContext<T>& c, krona::flow::Primitive<T, true> inside,
                                          const Model&, const Law&, const Correction&, const Errors&) const {
         inside.pressure = T{1} + static_cast<T>(0.1) * c.time;
         return inside;

@@ -2,6 +2,7 @@
 
 #include <krona/boundary/physical/conditions.hpp>
 #include <krona/boundary/physical/status.hpp>
+#include <krona/flow/primitive.hpp>
 #include <krona/thermodynamics/ideal_gas.hpp>
 
 namespace krona::boundary::physical {
@@ -19,11 +20,11 @@ struct PerfectGasCharacteristics {
     /// @brief Combines normal characteristics from the interior and ambient ideal-gas states.
     /// @param specified Ambient static state with either Cartesian velocity or Mach and direction.
     template<class GasReal, class Real, class Errors>
-    KOKKOS_INLINE_FUNCTION Primitive<Real, true> far_field(const thermodynamics::IdealGas<GasReal>& eos,
-                                                          const FaceContext<Real>& context,
-                                                          Primitive<Real, true> inside,
-                                                          FarField<Real> specified,
-                                                          const Errors& errors) const {
+    KOKKOS_INLINE_FUNCTION flow::Primitive<Real, true> far_field(const thermodynamics::IdealGas<GasReal>& eos,
+                                                                 const FaceContext<Real>& context,
+                                                                 flow::Primitive<Real, true> inside,
+                                                                 FarField<Real> specified,
+                                                                 const Errors& errors) const {
         thermodynamics::AcousticState<Real> interior, ambient;
         if (!eos.try_acoustic_from_pT(inside.pressure, inside.temperature, interior) ||
             !eos.try_acoustic_from_pT(specified.pressure, specified.temperature, ambient)) {
@@ -40,7 +41,7 @@ struct PerfectGasCharacteristics {
         const Real a_inf = ambient.sound_speed;
         const auto velocity = specified.mach > Real{0} ? specified.direction * (specified.mach * a_inf)
                                                        : specified.velocity;
-        const Primitive<Real, true> outside{specified.pressure, velocity, specified.temperature};
+        const flow::Primitive<Real, true> outside{specified.pressure, velocity, specified.temperature};
         if (u_i <= -a_i)
             return outside;
 
@@ -75,9 +76,9 @@ struct PerfectGasCharacteristics {
     /// @param pressure Target absolute pressure in the subsonic branch.
     /// @param errors Receives any characteristic error.
     template<class EOS,class Real,class Errors=detail::AbortErrors>
-    KOKKOS_INLINE_FUNCTION Primitive<Real,true> outlet(const EOS& eos,
-                                                       const FaceContext<Real>& c, Primitive<Real,true> inside,
-                                                       Real pressure, const Errors& errors={}) const {
+    KOKKOS_INLINE_FUNCTION flow::Primitive<Real,true> outlet(const EOS& eos,
+                                                             const FaceContext<Real>& c, flow::Primitive<Real,true> inside,
+                                                             Real pressure, const Errors& errors={}) const {
         const auto qi = eos.from_pT(inside.pressure,inside.temperature);
         const Real gm = static_cast<Real>(eos.gamma) - Real{1};
         const auto n = normal(c);
@@ -112,9 +113,9 @@ struct PerfectGasCharacteristics {
     /// @param specified Stagnation conditions, inward unit direction and sonic fallback option.
     /// @param errors Receives any characteristic error.
     template<class EOS,class Real,class Errors=detail::AbortErrors>
-    KOKKOS_INLINE_FUNCTION Primitive<Real,true> inlet(const EOS& eos,
-                                                      const FaceContext<Real>& c, Primitive<Real,true> inside,
-                                                      TotalConditionsInlet<Real> specified, const Errors& errors={}) const {
+    KOKKOS_INLINE_FUNCTION flow::Primitive<Real,true> inlet(const EOS& eos,
+                                                            const FaceContext<Real>& c, flow::Primitive<Real,true> inside,
+                                                            TotalConditionsInlet<Real> specified, const Errors& errors={}) const {
         const auto n = normal(c);
         const Real mu = specified.direction.dot(n);
         if (!(mu < Real{0})) { errors.fail(Error::Characteristics,"Physical boundary: inlet direction must point into the domain"); return inside; }

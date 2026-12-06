@@ -13,7 +13,7 @@ namespace krona::transport::euler::detail {
 /// @tparam R Scalar type of both states.
 template<class R>
 struct CellState {
-    boundary::physical::Primitive<R, true> primitive;
+    flow::Primitive<R, true> primitive;
     numerics::riemann::State<R> state;
 };
 
@@ -30,7 +30,7 @@ struct Physics {
     Solver solver;
     Flags flags;
 
-    KOKKOS_INLINE_FUNCTION auto prepare(boundary::physical::Primitive<R, true> q) const {
+    KOKKOS_INLINE_FUNCTION auto prepare(flow::Primitive<R, true> q) const {
         return prepare_state(state_law, q);
     }
 
@@ -97,8 +97,8 @@ struct Physics {
     template<class Model, class Condition, class Closure>
     KOKKOS_INLINE_FUNCTION auto exterior(const boundary::FaceContext<R>& c, const Condition& condition,
                                         const Model& model, const Closure& closure,
-                                        boundary::physical::Primitive<R, true> inside,
-                                        boundary::physical::Primitive<R, true> face) const {
+                                        flow::Primitive<R, true> inside,
+                                        flow::Primitive<R, true> face) const {
         if constexpr (requires { model.at(c, condition); })
             return closure(c, condition, inside, face, model.at(c, condition));
         else
@@ -131,7 +131,7 @@ struct Physics {
     template<bool Read>
     KOKKOS_INLINE_FUNCTION auto prepared_face(std::size_t slot) const {
         if constexpr (Read) return transport::detail::read_primitive<R>(reconstruction.values(), slot);
-        else return boundary::physical::Primitive<R, true>{};
+        else return flow::Primitive<R, true>{};
     }
 
     /// @brief Evaluates the outward flux through one exterior boundary face.

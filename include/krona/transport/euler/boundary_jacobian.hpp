@@ -14,8 +14,8 @@ namespace krona::transport::euler {
 template<class R>
 struct BoundaryLinearizationState {
     numerics::riemann::State<R> cell;                       ///< Owner cell state for dW/dU.
-    boundary::physical::Primitive<R, true> trace;           ///< Reconstructed interior trace, or cell value after fallback.
-    boundary::physical::Primitive<R, true> prepared_face;   ///< Boundary value from the field's face slot, if needed.
+    flow::Primitive<R, true> trace;           ///< Reconstructed interior trace, or cell value after fallback.
+    flow::Primitive<R, true> prepared_face;   ///< Boundary value from the field's face slot, if needed.
 };
 
 /// @brief Derivative of the outward flux per unit area with respect to owner conservative variables.

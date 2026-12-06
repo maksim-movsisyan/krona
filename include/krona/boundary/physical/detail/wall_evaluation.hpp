@@ -22,7 +22,7 @@ template<class Wall, class Real, class Model, class Law, class Correction, class
     requires (std::is_same_v<Wall, AdiabaticWall<Real>> || std::is_same_v<Wall, IsothermalWall<Real>> ||
               std::is_same_v<Wall, HeatFluxWall<Real>>)
 KOKKOS_INLINE_FUNCTION auto evaluate_numeric(Wall wall, const FaceContext<Real>& c,
-                                             Primitive<Real, Model::thermal> inside, const Model&, const Law& law,
+                                             flow::Primitive<Real, Model::thermal> inside, const Model&, const Law& law,
                                              const Correction& correction, const Errors& errors) {
     auto face = inside;
     face.pressure += static_cast<Real>(correction.pressure(c));
@@ -60,7 +60,7 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(Wall wall, const FaceContext<Real>&
 /// @param correction Tangential increments for the physical trace.
 template<class Real, class Model, class Law, class Correction, class Errors>
 KOKKOS_INLINE_FUNCTION auto evaluate_numeric(SlipWall<Real> wall, const FaceContext<Real>& c,
-                                             Primitive<Real, Model::thermal> inside, const Model&, const Law&,
+                                             flow::Primitive<Real, Model::thermal> inside, const Model&, const Law&,
                                              const Correction& correction, const Errors&) {
     const auto n = normal(c);
     auto face = inside;
@@ -83,7 +83,7 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(SlipWall<Real> wall, const FaceCont
 /// @param errors Error handler from the common evaluation interface.
 template<class Real, class Model, class Law, class Correction, class Errors>
 KOKKOS_INLINE_FUNCTION auto evaluate_numeric(Symmetry, const FaceContext<Real>& c,
-                                             Primitive<Real, Model::thermal> inside, const Model& model, const Law& law,
+                                             flow::Primitive<Real, Model::thermal> inside, const Model& model, const Law& law,
                                              const Correction& correction, const Errors& errors) {
     return evaluate_numeric(SlipWall<Real>{}, c, inside, model, law, correction, errors);
 }

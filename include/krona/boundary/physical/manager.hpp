@@ -29,7 +29,7 @@ class Manager {
     /// @brief Flow model stored by the manager.
     using model_type = Model;
     /// @brief Primitive state with temperature when the flow model includes it.
-    using state_type = Primitive<Real, Model::thermal>;
+    using state_type = flow::Primitive<Real, Model::thermal>;
     /// @brief Shared catalog, mesh geometry and execution instance.
     using layout_type = BoundaryLayout<Exec, Real>;
 

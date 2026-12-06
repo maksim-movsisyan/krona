@@ -6,6 +6,8 @@
 
 namespace krona::transport::viscous::detail {
 
+namespace physical = boundary::physical;
+
 template<class Condition, class R>
 inline constexpr bool no_slip_wall = std::is_same_v<Condition, physical::IsothermalWall<R>> ||
     std::is_same_v<Condition, physical::AdiabaticWall<R>> || std::is_same_v<Condition, physical::HeatFluxWall<R>>;

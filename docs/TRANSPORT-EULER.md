@@ -189,7 +189,7 @@ Two states enter the boundary Riemann problem: the reconstructed **interior trac
 | --- | --- |
 | `PreparedExterior{}` (default residual closure) | Uses stored face primitives for total-condition inlets, supersonic inlets, velocity inlets, pressure outlets and far field. Other conditions use `physical::evaluate_exterior()` with the interior trace. |
 | `EvaluatedExterior<>{}` | Calls `physical::evaluate_exterior()` with the reconstructed interior trace. Optional law and correction members supply inputs to custom exterior methods. |
-| Custom closure | Device-callable `(context, typed_condition, inside, prepared_face, model) -> physical::Primitive<Real,true>`. Must compile for all manager alternatives and return an admissible exterior state. |
+| Custom closure | Device-callable `(context, typed_condition, inside, prepared_face, model) -> flow::Primitive<Real, true>`. Must compile for all manager alternatives and return an admissible exterior state. |
 
 For `PreparedExterior`, allocate the extended primitive field and fill the
 face slots with `boundary.apply_async()` on the same execution instance
@@ -205,7 +205,7 @@ Wall temperature/heat-flux data describe thermal/viscous traces; they do not add
 
 For an EOS with additional domain limits, pass `Thermodynamics{eos, domain}`. The device-callable `domain(eos, primitive)` screens candidates before Euler calls the EOS. The physical boundary model has its own EOS evaluation and domain checks. A rejection reported through the Euler state policy can trigger trace fallback. A fatal error inside the EOS ends the calculation.
 
-A custom state policy can replace `Thermodynamics`: device-callable `(physical::Primitive<Real,true>) -> riemann::State<Real>`, with optional host `validate()`. Use consistent EOS/energy-reference conventions across this policy, the physical manager and the Riemann solver.
+A custom state policy can replace `Thermodynamics`: device-callable `(flow::Primitive<Real, true>) -> riemann::State<Real>`, with optional host `validate()`. Use consistent EOS/energy-reference conventions across this policy, the physical manager and the Riemann solver.
 
 Pass `Rusanov`, `Hll<>`, `Hllc<>` or `Roe{gas.gamma}` to `EulerOperator{plan, state_policy, solver}`; HLLC is the default. Roe additionally requires states compatible with its calorically perfect-gas convention; arbitrary EOS compatibility is not implied. Include the selected solver header. Runtime selection can dispatch a templated launch on the host; each operator/kernel then holds a concrete solver type. Custom solvers follow `(left_state, right_state, unit_normal) -> riemann::Result<Real>` and return flux density, not area-integrated flux. See `NUMERICS-RIEMANN.md`.
 

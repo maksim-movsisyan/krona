@@ -91,7 +91,7 @@ public:
     Solver& operator=(Solver&&) = delete;
 
     /// @brief Initializes the owned primitive and conservative values from a device-callable sampler.
-    /// @param initial Callable returning Primitive<Real, true> from the three cell-centre coordinates.
+    /// @param initial Callable returning krona::flow::Primitive<Real, true> from the three cell-centre coordinates.
     /// Before iterating, use this method or initialize both borrowed fields consistently.
     template<class Initial>
     void initialize(Initial initial) const {

@@ -2,6 +2,7 @@
 
 #include <krona/boundary/physical/fields.hpp>
 #include <krona/flow/conservative.hpp>
+#include <krona/flow/primitive.hpp>
 #include <krona/thermodynamics/state.hpp>
 
 namespace krona::solvers::flow::detail {
@@ -37,7 +38,7 @@ KOKKOS_INLINE_FUNCTION void store_conserved(const Pack& pack, std::size_t cell,
 
 /// @brief Checks that positive p and T survive conversion to the field's storage precision.
 template<class Storage, class Views, class Real>
-KOKKOS_INLINE_FUNCTION bool storable_primitive(const Views& views, const ph::Primitive<Real, true>& state) {
+KOKKOS_INLINE_FUNCTION bool storable_primitive(const Views& views, const krona::flow::Primitive<Real, true>& state) {
     return views.can_store(state) && static_cast<Storage>(state.pressure) > Storage{0}
            && static_cast<Storage>(state.temperature) > Storage{0};
 }
@@ -93,7 +94,7 @@ void update_state(const Exec& exec, Conserved conserved, Increment increment, Vi
                 return;
             }
 
-            const ph::Primitive<Real, true> q{thermo.pressure, state.velocity, thermo.temperature};
+            const krona::flow::Primitive<Real, true> q{thermo.pressure, state.velocity, thermo.temperature};
             if (!storable_primitive<Storage>(primitive, q)) {
                 ++bad;
                 return;

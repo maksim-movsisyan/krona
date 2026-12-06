@@ -37,7 +37,7 @@ KOKKOS_INLINE_FUNCTION auto inviscid_condition(const Condition& condition, const
 /// @param wall_velocity Prescribed velocity of the wall.
 /// @param n Outward unit normal.
 template<class Real, bool Thermal>
-KOKKOS_INLINE_FUNCTION auto reflect(Primitive<Real, Thermal> inside, Vector<Real> wall_velocity,
+KOKKOS_INLINE_FUNCTION auto reflect(flow::Primitive<Real, Thermal> inside, Vector<Real> wall_velocity,
                                     Vector<Real> n) {
     inside.velocity = inside.velocity - n * (Real{2} * (inside.velocity - wall_velocity).dot(n));
     return inside;
@@ -76,7 +76,7 @@ inline constexpr bool has_prepared_exterior = detail::has_prepared_exterior<cond
 template<class Condition, class Real, class Model, class Law = scalar::NoFluxLaw,
          class Correction = Corrections<>, class Errors = detail::AbortErrors>
 KOKKOS_INLINE_FUNCTION auto evaluate_exterior(const Condition& condition, const FaceContext<Real>& c,
-                                              Primitive<Real, Model::thermal> inside, const Model& model,
+                                              flow::Primitive<Real, Model::thermal> inside, const Model& model,
                                               const Law& law = {}, const Correction& correction = {},
                                               const Errors& errors = {}) {
     auto numeric = detail::inviscid_condition(condition, c);

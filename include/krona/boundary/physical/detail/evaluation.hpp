@@ -26,7 +26,7 @@ namespace krona::boundary::physical::detail {
 /// validates the inputs and checks the returned state after successful evaluation.
 template<class Condition, class Real, class Model, class Law, class Correction, class Errors>
 KOKKOS_INLINE_FUNCTION auto evaluate_numeric(Condition condition, const FaceContext<Real>& c,
-                                             Primitive<Real, Model::thermal> inside, const Model& model,
+                                             flow::Primitive<Real, Model::thermal> inside, const Model& model,
                                              const Law& law, const Correction& correction,
                                              const Errors& errors) {
     if constexpr (requires { condition.face(c, inside, model, law, correction, errors); })

@@ -1,7 +1,10 @@
 #pragma once
 
-#include <krona/boundary/physical/state.hpp>
+#include <krona/flow/primitive.hpp>
 #include <krona/mpi/error.hpp>
+
+#include <Kokkos_Core.hpp>
+
 #include <array>
 #include <type_traits>
 #include <utility>
@@ -10,7 +13,7 @@ namespace krona::transport::detail {
 
 /// @brief Reads the p,u,v,w,T layout shared by compressible operators.
 template<class R, class Pack>
-KOKKOS_INLINE_FUNCTION boundary::physical::Primitive<R, true> read_primitive(const Pack& values, std::size_t cell) {
+KOKKOS_INLINE_FUNCTION flow::Primitive<R, true> read_primitive(const Pack& values, std::size_t cell) {
     return {static_cast<R>(values(cell, 0)),
         {static_cast<R>(values(cell, 1)), static_cast<R>(values(cell, 2)), static_cast<R>(values(cell, 3))},
         static_cast<R>(values(cell, 4))};

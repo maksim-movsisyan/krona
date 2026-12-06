@@ -2,6 +2,7 @@
 
 #include <krona/boundary/physical/characteristics.hpp>
 #include <krona/flow/conservative.hpp>
+#include <krona/flow/primitive.hpp>
 #include <krona/thermodynamics/constant_density.hpp>
 #include <type_traits>
 
@@ -26,14 +27,14 @@ struct Compressible {
     /// @tparam Real Arithmetic type of the state.
     /// @param s Primitive state whose pressure and temperature are passed to the EOS.
     template<class Real>
-    KOKKOS_INLINE_FUNCTION auto thermodynamic(Primitive<Real,true> s) const
+    KOKKOS_INLINE_FUNCTION auto thermodynamic(flow::Primitive<Real,true> s) const
     { return eos.from_pT(s.pressure,s.temperature); }
 
     /// @brief Forms mass, momentum and total-energy densities from a primitive state.
     /// @tparam Real Arithmetic and storage type of one state.
     /// @param s Primitive state to convert.
     template<class Real>
-    KOKKOS_INLINE_FUNCTION flow::Conservative<Real> conservative(Primitive<Real,true> s) const {
+    KOKKOS_INLINE_FUNCTION flow::Conservative<Real> conservative(flow::Primitive<Real,true> s) const {
         const auto q = thermodynamic(s);
         return flow::to_conservative<Real>(static_cast<Real>(q.density), s.velocity, static_cast<Real>(q.internal_energy));
     }
@@ -42,7 +43,7 @@ struct Compressible {
     /// @tparam Real Arithmetic and storage type of one state.
     /// @param s Conservative densities to convert.
     template<class Real>
-    KOKKOS_INLINE_FUNCTION Primitive<Real,true> primitive(flow::Conservative<Real> s) const {
+    KOKKOS_INLINE_FUNCTION flow::Primitive<Real,true> primitive(flow::Conservative<Real> s) const {
         flow::InternalEnergyState<Real> recovered;
         if (!flow::try_split_conservative(s, recovered))
             Kokkos::abort("Physical boundary: invalid conservative state");
@@ -67,7 +68,7 @@ struct Incompressible {
     /// @tparam Real Arithmetic type of the state and returned density.
     /// @param s State with the temperature when the model is thermal.
     template<class Real>
-    KOKKOS_INLINE_FUNCTION Real density(Primitive<Real,Thermal> s) const {
+    KOKKOS_INLINE_FUNCTION Real density(flow::Primitive<Real,Thermal> s) const {
         if constexpr (Thermal) return material.density(s.temperature);
         else return material.density(Real{0});
     }
