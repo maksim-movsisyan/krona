@@ -1,7 +1,6 @@
 #pragma once
-#include <krona/boundary/physical/evaluate.hpp>
+#include <krona/boundary/physical/inviscid/evaluate.hpp>
 #include <Kokkos_NumericTraits.hpp>
-#include <type_traits>
 
 namespace krona::transport::euler {
 
@@ -10,39 +9,28 @@ namespace detail {
 template<class Closure>
 inline constexpr bool uses_prepared_face = true;
 
-// Preserve Euler's status-based invalid-exterior path when reusing checked physical closures.
+/// @brief Maps physical-closure errors to the Euler exterior-state check.
 struct ExteriorErrors {
     bool* invalid;
-    KOKKOS_INLINE_FUNCTION void fail(boundary::physical::Error,const char*) const { *invalid=true; }
+    KOKKOS_INLINE_FUNCTION void fail(boundary::physical::Error, const char*) const { *invalid = true; }
     KOKKOS_INLINE_FUNCTION bool failed() const { return *invalid; }
 };
 
-template<class C,class R,class Model,class Law,class Correction>
-KOKKOS_INLINE_FUNCTION auto evaluated_exterior(const C& condition,const boundary::FaceContext<R>& context,
-                                               boundary::physical::Primitive<R,true> inside,const Model& model,
-                                               const Law& law,const Correction& correction) {
-    bool invalid=false;
-    const auto result=boundary::physical::evaluate(condition,context,inside,model,law,correction,ExteriorErrors{&invalid});
-    if (invalid) { inside.pressure=Kokkos::quiet_NaN_v<R>; return inside; }
-    return result.exterior;
+template<class C, class R, class Model, class Law, class Correction>
+KOKKOS_INLINE_FUNCTION auto evaluated_exterior(const C& condition, const boundary::FaceContext<R>& context,
+                                               boundary::physical::Primitive<R, true> inside, const Model& model,
+                                               const Law& law, const Correction& correction) {
+    bool invalid = false;
+    auto exterior = boundary::physical::evaluate_exterior(condition, context, inside, model,
+                                                          law, correction, ExteriorErrors{&invalid});
+    if (invalid) exterior.pressure = Kokkos::quiet_NaN_v<R>;
+    return exterior;
 }
 
-template<class C>inline constexpr bool wall=false;
-template<class R>inline constexpr bool wall<boundary::physical::SlipWall<R>> =true;
-template<class R>inline constexpr bool wall<boundary::physical::AdiabaticWall<R>> =true;
-template<class R>inline constexpr bool wall<boundary::physical::IsothermalWall<R>> =true;
-template<class R>inline constexpr bool wall<boundary::physical::HeatFluxWall<R>> =true;
-template<class C>inline constexpr bool prepared_trace=false;
-template<class R>inline constexpr bool prepared_trace<boundary::physical::PressureOutlet<R>> =true;
-template<class R>inline constexpr bool prepared_trace<boundary::physical::TotalConditionsInlet<R>> =true;
-template<class R>inline constexpr bool prepared_trace<boundary::physical::SupersonicInlet<R>> =true;
-template<class R>inline constexpr bool prepared_trace<boundary::physical::FarField<R>> =true;
-template<class R>inline constexpr bool prepared_trace<boundary::physical::VelocityInlet<R>> =true;
 } // namespace detail
 
 /// @brief Uses prepared primitive face values for inlets, pressure outlets and far-field conditions.
-/// Mechanical walls reflect relative normal velocity using the interior trace.
-/// Other conditions use physical::evaluate to construct an exterior state.
+/// Other conditions use the physical module's inviscid closure with the interior trace.
 struct PreparedExterior {
     /// @brief Constructs an exterior state using the face slot when the condition calls for it.
     /// @param face Prepared primitive value stored at context.extended_index.
@@ -58,20 +46,16 @@ struct PreparedExterior {
                                            boundary::physical::Primitive<R,true> inside,
                                            boundary::physical::Primitive<R,true> face, const Model& model) const {
         namespace physical=boundary::physical;
-        using Numeric=physical::condition_type_t<C>;
-        if constexpr(detail::prepared_trace<Numeric>) return face;
-        else if constexpr(detail::wall<Numeric>){
-            const auto u=physical::sample_wall_velocity(condition, context);
-            // The existing mechanical mirror is independent of wall thermal data or a flux-to-gradient law.
-            return detail::evaluated_exterior(physical::SlipWall<R>{{static_cast<R>(u.x),static_cast<R>(u.y),static_cast<R>(u.z)}},
-                context,inside,model,boundary::scalar::NoFluxLaw{},physical::Corrections<>{});
-        } else return detail::evaluated_exterior(condition,context,inside,model,boundary::scalar::NoFluxLaw{},physical::Corrections<>{});
+        if constexpr (physical::has_prepared_exterior<C>)
+            return face;
+        else
+            return detail::evaluated_exterior(condition, context, inside, model,
+                                              boundary::scalar::NoFluxLaw{}, physical::Corrections<>{});
     }
 };
 
-/// @brief Re-evaluate the existing boundary law from the reconstructed interior trace.
-/// Mechanical mirrors bypass thermal laws. This closure doesn't read prepared face slots.
-/// @tparam Law Converts wall heat flux to a gradient for coupled custom conditions.
+/// @brief Computes the inviscid exterior state from the reconstructed interior trace.
+/// @tparam Law Optional law forwarded to custom exterior methods.
 /// @tparam Correction Supplies corrections to the boundary evaluation.
 template<class Law=boundary::scalar::NoFluxLaw,class Correction=boundary::physical::Corrections<>>
 struct EvaluatedExterior {
@@ -90,11 +74,9 @@ struct EvaluatedExterior {
     template<class R,class C,class Model>
     KOKKOS_INLINE_FUNCTION auto operator()(const boundary::FaceContext<R>& context, const C& condition,
                                            boundary::physical::Primitive<R,true> inside,
-                                           boundary::physical::Primitive<R,true> face, const Model& model) const {
-        using Numeric=boundary::physical::condition_type_t<C>;
-        if constexpr (detail::wall<Numeric>||std::is_same_v<Numeric,boundary::physical::Symmetry>)
-            return PreparedExterior{}(context,condition,inside,face,model);
-        else return detail::evaluated_exterior(condition,context,inside,model,law,correction);
+                                           [[maybe_unused]] boundary::physical::Primitive<R, true> face,
+                                           const Model& model) const {
+        return detail::evaluated_exterior(condition, context, inside, model, law, correction);
     }
 };
 

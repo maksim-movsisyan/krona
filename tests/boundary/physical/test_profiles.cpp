@@ -82,16 +82,19 @@ struct NoTemperatureOnFirstPatch {
     { if(c.face<2)Kokkos::abort("Isothermal filling must not read temperature correction");return 0; }
 };
 
-/// @brief Stores physical face and inviscid exterior states for independent wall comparisons.
+/// @brief Stores the selected state in five columns of the boundary result.
 struct Capture {
-    Kokkos::View<R*[10],Space> values;
-    KOKKOS_INLINE_FUNCTION void operator()(const bc::FaceContext<R>& c,const ph::Evaluation<ph::Primitive<R,true>>& s)const
-    {
-        const auto b=c.boundary_index;
-        values(b,0)=s.face.pressure;values(b,1)=s.face.velocity.x;values(b,2)=s.face.velocity.y;
-        values(b,3)=s.face.velocity.z;values(b,4)=s.face.temperature;
-        values(b,5)=s.exterior.pressure;values(b,6)=s.exterior.velocity.x;values(b,7)=s.exterior.velocity.y;
-        values(b,8)=s.exterior.velocity.z;values(b,9)=s.exterior.temperature;
+    Kokkos::View<R*[10], Space> values;
+    std::size_t column;
+
+    KOKKOS_INLINE_FUNCTION void operator()(const bc::FaceContext<R>& c,
+                                           const ph::Primitive<R, true>& state) const {
+        const auto b = c.boundary_index;
+        values(b, column) = state.pressure;
+        values(b, column + 1) = state.velocity.x;
+        values(b, column + 2) = state.velocity.y;
+        values(b, column + 3) = state.velocity.z;
+        values(b, column + 4) = state.temperature;
     }
 };
 
@@ -106,7 +109,10 @@ void walls_case(const Exec& exec)
     const ph::Corrections correction{grad::NoCorrection{},ph::ZeroVelocityIncrement{},NoTemperatureOnFirstPatch{}};
     ph::Status<Exec> status(exec);status.begin_async();
     boundary.apply_async(fields.views(),status,sc::NoFluxLaw{},correction,R{2});
-    boundary.evaluate_async(Capture{result},ph::OwnerReader{fields.views()},status,sc::NoFluxLaw{},correction,R{2});status.check();
+    const auto reader = ph::OwnerReader{fields.views()};
+    boundary.evaluate_face_async(Capture{result, 0}, reader, status, sc::NoFluxLaw{}, correction, R{2});
+    boundary.evaluate_exterior_async(Capture{result, 5}, reader, status, sc::NoFluxLaw{}, ph::Corrections<>{}, R{2});
+    status.check();
     const auto T=snapshot(exec,fields.T);const auto q=snapshot(exec,result);
     near(T(3),R{365},tol,"Analytic wall temperature at first face");near(T(4),R{355},tol,"Analytic wall temperature at second face");
     for(std::size_t i=0;i<3;++i)near(T(i),R{300},tol,"Owned and ghost temperatures remain unchanged");
@@ -185,27 +191,27 @@ void direct_factories(const Exec& exec)
         bc::FaceContext<T> c;c.nx=1;c.distance=1;c.area=1;c.time=2;c.x=1;c.y=T{0.5};
         const auto model=ph::Compressible{thermo::IdealGas<T>{},ph::PerfectGasCharacteristics{}};
         ph::Primitive<T,true> inside{100000,{100,20,30},300};
-        const auto outlet=ph::evaluate(ph::pressure_outlet<T>(pr::Constant<T>{90000}),c,inside,model);
-        const auto base=ph::evaluate(ph::PressureOutlet<T>{90000,{}},c,inside,model);
-        difference(0,0)=outlet.face.pressure-base.face.pressure;difference(0,1)=outlet.face.velocity.x-base.face.velocity.x;
+        const auto outlet=ph::evaluate_face(ph::pressure_outlet<T>(pr::Constant<T>{90000}),c,inside,model);
+        const auto base=ph::evaluate_face(ph::PressureOutlet<T>{90000,{}},c,inside,model);
+        difference(0,0)=outlet.pressure-base.pressure;difference(0,1)=outlet.velocity.x-base.velocity.x;
         inside.velocity={-50,0,0};
         const auto total=ph::total_conditions_inlet<T>(pr::Constant<T>{130000},T{330},ph::Vector<T>{-2,0,0});
-        const auto a=ph::evaluate(total,c,inside,model);
-        const auto b=ph::evaluate(ph::TotalConditionsInlet<T>{130000,330,{-1,0,0},false},c,inside,model);
-        difference(0,2)=a.face.velocity.x-b.face.velocity.x;
+        const auto a=ph::evaluate_face(total,c,inside,model);
+        const auto b=ph::evaluate_face(ph::TotalConditionsInlet<T>{130000,330,{-1,0,0},false},c,inside,model);
+        difference(0,2)=a.velocity.x-b.velocity.x;
         const auto back=ph::total_backflow<T>(total);
-        const auto reversed=ph::evaluate(ph::pressure_outlet<T>(T{90000},back),c,inside,model);
-        difference(0,3)=reversed.face.pressure-a.face.pressure;
-        const auto sup=ph::evaluate(ph::supersonic_inlet<T>(T{120000},T{280},ph::Vector<T>{-700,0,0}),c,inside,model);
-        difference(0,4)=sup.face.velocity.x-T{-700};
-        const auto mach=ph::evaluate(ph::supersonic_mach_inlet<T>(T{120000},T{280},T{2},ph::Vector<T>{-3,0,0}),c,inside,model);
-        const auto numeric=ph::evaluate(ph::SupersonicInlet<T>{120000,280,{},2,{-1,0,0}},c,inside,model);
-        difference(0,5)=mach.face.velocity.x-numeric.face.velocity.x;
+        const auto reversed=ph::evaluate_face(ph::pressure_outlet<T>(T{90000},back),c,inside,model);
+        difference(0,3)=reversed.pressure-a.pressure;
+        const auto sup=ph::evaluate_face(ph::supersonic_inlet<T>(T{120000},T{280},ph::Vector<T>{-700,0,0}),c,inside,model);
+        difference(0,4)=sup.velocity.x-T{-700};
+        const auto mach=ph::evaluate_face(ph::supersonic_mach_inlet<T>(T{120000},T{280},T{2},ph::Vector<T>{-3,0,0}),c,inside,model);
+        const auto numeric=ph::evaluate_face(ph::SupersonicInlet<T>{120000,280,{},2,{-1,0,0}},c,inside,model);
+        difference(0,5)=mach.velocity.x-numeric.velocity.x;
         const auto liquid=ph::Incompressible<thermo::ThermalConstantDensity<T>,true>{};
         inside.velocity={-5,1,0};
         const auto reverse=ph::directional_backflow<T>(ph::Vector<T>{-2,2,0},T{310});
-        const auto liq=ph::evaluate(ph::pressure_outlet<T>(T{-10},reverse),c,inside,liquid);
-        difference(0,6)=liq.face.velocity.y-T{5};difference(0,7)=liq.face.temperature-T{310};
+        const auto liq=ph::evaluate_face(ph::pressure_outlet<T>(T{-10},reverse),c,inside,liquid);
+        difference(0,6)=liq.velocity.y-T{5};difference(0,7)=liq.temperature-T{310};
     });
     const auto h=snapshot(exec,difference);
     for(int c=0;c<8;++c)near(h(0,c),T{0},static_cast<T>(1e-3),"Profiled and numeric characteristic closures agree");
@@ -251,14 +257,14 @@ void tabulated_case(const Exec& exec)
     context.distance = 2;
     const ph::Primitive<R, true> inside{100000, {-50, 0, 0}, 300};
     const ph::SupersonicInlet<R> inlet{120000, 280, {}, 4, {-1, 0, 0}};
-    const auto reference_inlet = ph::evaluate(inlet, context, inside, Model{});
-    near(snapshot(exec, fields.u)(5), reference_inlet.face.velocity.x, tol, "CSV Mach number selects the inlet velocity");
+    const auto reference_inlet = ph::evaluate_face(inlet, context, inside, Model{});
+    near(snapshot(exec, fields.u)(5), reference_inlet.velocity.x, tol, "CSV Mach number selects the inlet velocity");
 
     ph::Backflow<R> backflow;
     backflow.mode = ph::BackflowMode::TotalConditions;
     backflow.reservoir = {130000, 380, {-1, 0, 0}, false};
-    const auto reference_outlet = ph::evaluate(ph::PressureOutlet<R>{90000, backflow}, context, inside, Model{});
-    near(temperature(6), reference_outlet.face.temperature, tol, "CSV reservoir temperature during backflow");
+    const auto reference_outlet = ph::evaluate_face(ph::PressureOutlet<R>{90000, backflow}, context, inside, Model{});
+    near(temperature(6), reference_outlet.temperature, tol, "CSV reservoir temperature during backflow");
 }
 
 /// @brief Loads ambient data through both numeric and CSV-backed far-field bindings.
@@ -502,10 +508,12 @@ void output_case(const Exec& exec)
 
 /// @brief Reports an explicit state error through the manager-provided error sink.
 struct CheckedCustom {
-    template<class Real,class M,class L,class C,class E>
-    KOKKOS_INLINE_FUNCTION auto operator()(const bc::FaceContext<Real>&,ph::Primitive<Real,M::thermal> inside,
-        const M&,const L&,const C&,const E& errors)const
-    { errors.fail(ph::Error::State,"Custom boundary rejected its state");return ph::Evaluation{inside,inside}; }
+    template<class Real, class Model, class Law, class Correction, class Errors>
+    KOKKOS_INLINE_FUNCTION auto face(const bc::FaceContext<Real>&, ph::Primitive<Real, Model::thermal> inside,
+                                     const Model&, const Law&, const Correction&, const Errors& errors) const {
+        errors.fail(ph::Error::State, "Custom boundary rejected its state");
+        return inside;
+    }
 };
 
 /// @brief Checks error reporting from a custom boundary with an explicit error sink.

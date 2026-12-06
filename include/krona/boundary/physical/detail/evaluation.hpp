@@ -6,29 +6,33 @@
 
 namespace krona::boundary::physical::detail {
 
-/// @brief Evaluates an application-defined condition using the same inputs as a built-in closure.
-/// @tparam Condition Device callable returning Evaluation.
-/// @tparam Real Floating-point type of the face state.
-/// @tparam Model Flow model available to the condition.
-/// @tparam Law Heat-flux conversion supplied by the operator.
-/// @tparam Correction Tangential increments supplied by the operator.
-/// @tparam Errors Error handler optionally accepted by the callable.
-/// @param condition Numeric custom condition, after sampling if it is profiled.
-/// @param c Current boundary face and time.
-/// @param inside Interior state adjacent to the face.
-/// @param model EOS or material and any characteristic policy for this face.
-/// @param law Explicit flux law supplied by the caller.
-/// @param correction Corrections supplied by the caller.
-/// @param errors Optional checked-error interface for the callable.
+/// @brief Evaluates the physical face value for an open-boundary or application-defined condition.
+/// @tparam Condition Numeric boundary condition or a custom condition with a device-callable face method.
+/// @tparam Real Floating-point type of the face geometry and primitive state.
+/// @tparam Model Flow model supplying the EOS, material data and any characteristic policy.
+/// @tparam Law Type of the law forwarded to the custom face method.
+/// @tparam Correction Policy supplying explicit corrections to the face value.
+/// @tparam Errors Handler that receives failures reported by the selected closure.
+/// @param condition Boundary condition with its prescribed parameters already sampled at the face.
+/// @param c Geometry, local indices and evaluation time of the boundary face.
+/// @param inside Interior primitive state supplied by the caller.
+/// @param model Flow model selected for this face.
+/// @param law Law used by the custom face method, such as a heat-flux conversion.
+/// @param correction Corrections available to the open-boundary or custom closure.
+/// @param errors Error handler for this face evaluation.
+/// @return Physical primitive state at the face. Use it only if the handler reports success.
+/// @details Uses Condition::face when the condition provides a compatible method.
+/// Otherwise dispatches to the built-in open-boundary evaluation. The caller
+/// validates the inputs and checks the returned state after successful evaluation.
 template<class Condition, class Real, class Model, class Law, class Correction, class Errors>
 KOKKOS_INLINE_FUNCTION auto evaluate_numeric(Condition condition, const FaceContext<Real>& c,
                                              Primitive<Real, Model::thermal> inside, const Model& model,
                                              const Law& law, const Correction& correction,
-                                             [[maybe_unused]] const Errors& errors) {
-    if constexpr (requires { condition(c, inside, model, law, correction, errors); })
-        return condition(c, inside, model, law, correction, errors);
+                                             const Errors& errors) {
+    if constexpr (requires { condition.face(c, inside, model, law, correction, errors); })
+        return condition.face(c, inside, model, law, correction, errors);
     else
-        return condition(c, inside, model, law, correction);
+        return evaluate_open(condition, c, inside, model, correction, errors);
 }
 
 } // namespace krona::boundary::physical::detail

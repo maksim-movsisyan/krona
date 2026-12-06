@@ -192,8 +192,10 @@ class Manager {
         });
     }
 
-    /// @brief Queues evaluation of both boundary states for a caller-supplied device callback.
-    /// @tparam Sink Device-callable object accepting (context, evaluation).
+    /// @brief Submits device kernels that evaluate physical face values.
+    /// @details For each successful evaluation, the kernel passes the face context
+    /// and the computed state to the supplied device callback.
+    /// @tparam Sink Device-callable object accepting (context, state).
     /// @tparam Reader Device callable returning the interior state from (context, condition).
     /// @tparam Law Converts a prescribed heat-flux density to a normal temperature derivative.
     /// @tparam Correction Groups the tangential increments for pressure, velocity and temperature.
@@ -204,15 +206,35 @@ class Manager {
     /// @param correction Explicit corrections used for the physical trace.
     /// @param time Time at which to evaluate the profiles.
     template<class Sink, class Reader, class Law = scalar::NoFluxLaw, class Correction = Corrections<>>
-    void evaluate_async(Sink sink, Reader reader, Status<Exec>& status, Law law = {},
-                        Correction correction = {}, Real time = 0) const {
+    void evaluate_face_async(Sink sink, Reader reader, Status<Exec>& status, Law law = {},
+                             Correction correction = {}, Real time = 0) const {
         validate_inputs<Law>(correction);
-        mpi::guarded([&] {
-            if constexpr (requires { reader.template validate<Exec>(layout_->owned_cells()); })
-                reader.template validate<Exec>(layout_->owned_cells());
-        });
-        submit(detail::CheckedSink<Sink>{sink}, reader, status, law, correction, time);
+        validate_reader(reader);
+        submit<false>(detail::CheckedSink<Sink>{sink}, reader, status, law, correction, time);
     }
+
+    /// @brief Submits device kernels that evaluate inviscid exterior states.
+    /// @details For each successful evaluation, the kernel passes the face context
+    /// and the computed exterior state to the supplied device callback.
+    /// @tparam Sink Device-callable object accepting (context, state).
+    /// @tparam Reader Device callable returning the interior trace from (context, condition).
+    /// @tparam Law Optional explicit law for a custom inviscid condition.
+    /// @tparam Correction Optional correction for an open or custom condition.
+    /// @param sink Receives the exterior state for each successful face.
+    /// @param reader Supplies the interior trace to pair with the exterior state.
+    /// @param status Open diagnostic batch on the layout's execution instance.
+    /// @param law Law forwarded to custom exterior methods.
+    /// @param correction Corrections used by open or custom conditions.
+    /// @param time Time at which to sample the prescribed profiles.
+    template<class Sink, class Reader, class Law = scalar::NoFluxLaw, class Correction = Corrections<>>
+    void evaluate_exterior_async(Sink sink, Reader reader, Status<Exec>& status, Law law = {},
+                                 Correction correction = {}, Real time = 0) const {
+        require_finalized();
+        validate_corrections(correction);
+        validate_reader(reader);
+        submit<true>(detail::CheckedSink<Sink>{sink}, reader, status, law, correction, time);
+    }
+
     /// @brief Queues writes of the physical trace into the boundary slots of extended primitive fields.
     /// @tparam Fields Writable binding of primitive components with the same thermal capability as Model.
     /// @tparam Law Converts a prescribed heat-flux density to a normal temperature derivative.
@@ -229,7 +251,7 @@ class Manager {
                       "Primitive binding must match the model's thermal capability");
         mpi::guarded([&] { fields.template validate<Exec, true>(required_field_size()); });
         validate_inputs<Law>(correction);
-        submit(detail::Fill<Fields>{fields}, OwnerReader{fields}, status, law, correction, time);
+        submit<false>(detail::Fill<Fields>{fields}, OwnerReader{fields}, status, law, correction, time);
     }
 
     /// @brief Returns the model used by direct kernel consumers such as the Euler operator.
@@ -303,6 +325,15 @@ class Manager {
         require_finalized();
         if constexpr (!scalar::FluxLaw<Law, Real>)
             mpi::require(!needs_law_, "Physical boundary: heat-flux wall requires an explicit flux law");
+        validate_corrections(correction);
+    }
+    template<class Reader> void validate_reader(const Reader& reader) const {
+        mpi::guarded([&] {
+            if constexpr (requires { reader.template validate<Exec>(layout_->owned_cells()); })
+                reader.template validate<Exec>(layout_->owned_cells());
+        });
+    }
+    template<class C> void validate_corrections(const C& correction) const {
         mpi::guarded([&] {
             validate_correction(correction.pressure);
             validate_correction(correction.velocity);
@@ -310,12 +341,12 @@ class Manager {
                 validate_correction(correction.temperature);
         });
     }
-    template<class Sink, class Reader, class Law, class Correction>
+    template<bool Exterior, class Sink, class Reader, class Law, class Correction>
     void submit(Sink sink, Reader reader, Status<Exec>& status, Law law, Correction correction,
                 Real time) const {
         using Flags = typename Status<Exec>::flags_type;
         for_each_face_async(
-            detail::Evaluate<Model, Reader, Sink, Law, Correction, Flags>{
+            detail::Evaluate<Exterior, Model, Reader, Sink, Law, Correction, Flags>{
                 model_, reader, sink, law, correction, status.device_flags(execution_space())},
             time);
     }

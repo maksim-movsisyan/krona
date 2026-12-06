@@ -160,17 +160,19 @@ void wall_layout(const Exec& exec)
 /// @brief Exercises representative physical conditions with both SoA and AoS fields.
 void walls_case(const Exec& exec) { wall_layout<Kokkos::LayoutLeft>(exec);wall_layout<Kokkos::LayoutRight>(exec); }
 
-/// @brief Stores physical and inviscid exterior traces without writing primitive field storage.
+/// @brief Stores a primitive state in the selected five columns of the face result.
 struct Capture {
-    Kokkos::View<Real*[10],Memory> result;
+    Kokkos::View<Real*[10], Memory> result;
+    std::size_t column;
+
     KOKKOS_INLINE_FUNCTION void operator()(const krona::boundary::FaceContext<Real>& c,
-        const ph::Evaluation<ph::Primitive<Real,true>>& e) const
-    {
-        const auto i=c.boundary_index;
-        result(i,0)=e.face.pressure;result(i,1)=e.face.temperature;
-        result(i,2)=e.face.velocity.x;result(i,3)=e.face.velocity.y;result(i,4)=e.face.velocity.z;
-        result(i,5)=e.exterior.pressure;result(i,6)=e.exterior.temperature;
-        result(i,7)=e.exterior.velocity.x;result(i,8)=e.exterior.velocity.y;result(i,9)=e.exterior.velocity.z;
+                                           const ph::Primitive<Real, true>& state) const {
+        const auto i = c.boundary_index;
+        result(i, column) = state.pressure;
+        result(i, column + 1) = state.temperature;
+        result(i, column + 2) = state.velocity.x;
+        result(i, column + 3) = state.velocity.y;
+        result(i, column + 4) = state.velocity.z;
     }
 };
 
@@ -187,14 +189,15 @@ void evaluate_case(const Exec& exec)
     Kokkos::View<Real*[10],Memory> result("result",6);
     const auto law=krona::transport::IsotropicDiffusion{krona::transport::UniformCoefficient<Real>{2}};
     manager.finalize();
-    manager.evaluate_async(Capture{result},ph::OwnerReader{fields},status,law);
+    manager.evaluate_face_async(Capture{result, 0}, ph::OwnerReader{fields}, status, law);
+    manager.evaluate_exterior_async(Capture{result, 5}, ph::OwnerReader{fields}, status);
     const auto h=host_snapshot(exec,result);
     const auto ht=host_snapshot(exec,fields.temperature);
     close(h(0,1),Real{350},"Physical wall trace is isothermal");close(h(0,6),Real{300},"Inviscid exterior keeps interior thermal state");
     close(h(0,7),Real{-100},"Inviscid wall mirror normal velocity");
     close(h(0,8),Real{20},"Inviscid wall keeps tangential velocity");
     close(h(2,7),Real{-100},"Symmetry mirror normal velocity");close(h(2,8),Real{20},"Symmetry mirror tangential velocity");
-    for (std::size_t i=3;i<9;++i) equal(ht(i),Real{-777},"evaluate_async does not write primitive boundary slots");
+    for (std::size_t i=3;i<9;++i) equal(ht(i),Real{-777},"State callbacks leave the primitive boundary slots untouched");
     status.check();
 }
 
@@ -324,62 +327,62 @@ void characteristic_case(const Exec& exec)
         const auto qi=model.thermodynamic(inside);
 
         // Subsonic outflow retains the outgoing entropy, acoustic invariant and tangential velocity.
-        const auto out=ph::evaluate(ph::PressureOutlet<Real>{90000,{}},c,inside,model).face;
+        const auto out=ph::evaluate_face(ph::PressureOutlet<Real>{90000,{}},c,inside,model);
         const auto qo=model.thermodynamic(out);
         result(0,0)=out.pressure;result(0,1)=qo.entropy-qi.entropy;
         result(0,2)=out.velocity.x+Real{2}*qo.sound_speed/(model.eos.gamma-Real{1});
         result(0,3)=inside.velocity.x+Real{2}*qi.sound_speed/(model.eos.gamma-Real{1});
         result(0,4)=out.velocity.y;
-        const auto choked=ph::evaluate(ph::PressureOutlet<Real>{1000,{}},c,inside,model).face;
+        const auto choked=ph::evaluate_face(ph::PressureOutlet<Real>{1000,{}},c,inside,model);
         result(0,5)=choked.velocity.x/model.thermodynamic(choked).sound_speed;
         result(0,6)=choked.pressure;
         auto sup=inside;sup.velocity.x=700;
-        result(0,7)=ph::evaluate(ph::PressureOutlet<Real>{90000,{}},c,sup,model).face.pressure;
+        result(0,7)=ph::evaluate_face(ph::PressureOutlet<Real>{90000,{}},c,sup,model).pressure;
 
         // Derive reservoir data from a known inlet state so recovered static values are independent references.
         const ph::Primitive<Real,true> input{100000,{-100,0,0},300};
         const Real T0=input.temperature+input.velocity.norm2()/(Real{2}*model.eos.cp());
         const Real p0=input.pressure*Kokkos::pow(T0/input.temperature,model.eos.gamma/(model.eos.gamma-Real{1}));
         const ph::TotalConditionsInlet<Real> specified{p0,T0,{-1,0,0},false};
-        const auto inlet=ph::evaluate(specified,c,input,model).face;
+        const auto inlet=ph::evaluate_face(specified,c,input,model);
         result(0,8)=inlet.pressure;result(0,9)=inlet.temperature;result(0,10)=inlet.velocity.x;
         const auto qb=model.thermodynamic(inlet),q0=model.eos.from_pT(p0,T0);
         result(0,11)=qb.enthalpy+inlet.velocity.norm2()/Real{2};result(0,12)=q0.enthalpy;
         result(0,13)=qb.entropy-q0.entropy;
         c.nx=Real{2}/3;c.ny=Real{2}/3;c.nz=Real{1}/3;
-        const auto oblique=ph::evaluate(specified,c,input,model).face;
+        const auto oblique=ph::evaluate_face(specified,c,input,model);
         result(0,14)=oblique.velocity.x;
         c.nx=1;c.ny=0;c.nz=0;
 
         // Exercise explicit reservoir backflow separately from the default reversal rejection.
         ph::PressureOutlet<Real> reverse{90000,{}};
         reverse.backflow.mode=ph::BackflowMode::TotalConditions;reverse.backflow.reservoir=specified;
-        result(0,15)=ph::evaluate(reverse,c,input,model).face.velocity.x;
+        result(0,15)=ph::evaluate_face(reverse,c,input,model).velocity.x;
         const ph::Primitive<Real,true> cold{100000,{-100,0,0},100};
-        const auto sonic=ph::evaluate(ph::TotalConditionsInlet<Real>{200000,1000,{-1,0,0},true},c,cold,model).face;
+        const auto sonic=ph::evaluate_face(ph::TotalConditionsInlet<Real>{200000,1000,{-1,0,0},true},c,cold,model);
         result(0,16)=sonic.velocity.x/model.thermodynamic(sonic).sound_speed;
 
         // The incompressible backflow mode preserves normal flow and prescribes direction/temperature.
         const ph::Incompressible<thermo::ThermalConstantDensity<Real>,true> liquid{{1000,4200,273}};
         ph::PressureOutlet<Real> pressure{-10,{}};pressure.backflow.mode=ph::BackflowMode::DirectionTemperature;
         const Real inv=Real{1}/Kokkos::sqrt(Real{2});pressure.backflow.direction={-inv,inv,0};pressure.backflow.temperature=290;
-        const auto back=ph::evaluate(pressure,c,ph::Primitive<Real,true>{0,{-3,4,0},300},liquid).face;
+        const auto back=ph::evaluate_face(pressure,c,ph::Primitive<Real,true>{0,{-3,4,0},300},liquid);
         result(0,17)=back.velocity.x;result(0,18)=back.velocity.y;result(0,19)=back.temperature;result(0,20)=back.pressure;
         const ph::SupersonicInlet<Real> mach{100000,300,{},2,{-1,0,0}};
-        const auto imposed=ph::evaluate(mach,c,input,model).face;
+        const auto imposed=ph::evaluate_face(mach,c,input,model);
         result(0,21)=imposed.velocity.x/model.thermodynamic(imposed).sound_speed;
 
         // The reconstructed ramp trace has a tiny negative normal velocity at an outgoing boundary.
         const ph::Primitive<Real, true> ramp{static_cast<Real>(2398.21987606),
             {static_cast<Real>(-2.84217094304e-14), 20, 0}, static_cast<Real>(318.564935526)};
         const ph::PressureOutlet<Real> ramp_outlet{static_cast<Real>(1669.4394), {}};
-        const auto ramp_face = ph::evaluate(ramp_outlet, c, ramp, model).face;
+        const auto ramp_face = ph::evaluate_face(ramp_outlet, c, ramp, model);
         result(0,22) = ramp_face.pressure;
         result(0,23) = ramp_face.velocity.x;
 
         // A slightly negative result from the pressure closure itself must also be accepted.
         const ph::Compressible near_stagnation{Gas{}, NearStagnationOutlet{}};
-        const auto stagnant_face = ph::evaluate(ph::PressureOutlet<Real>{90000, {}}, c, inside, near_stagnation).face;
+        const auto stagnant_face = ph::evaluate_face(ph::PressureOutlet<Real>{90000, {}}, c, inside, near_stagnation);
         result(0,24) = stagnant_face.pressure;
         result(0,25) = stagnant_face.velocity.x;
     });
@@ -498,10 +501,12 @@ void empty_case(const Exec& exec)
 
 /// @brief Supplies a custom time-dependent wall condition for parameter-lifetime checks.
 struct TimedWall {
-    template<class R,class Model,class Law,class Correction>
-    KOKKOS_INLINE_FUNCTION auto operator()(const krona::boundary::FaceContext<R>& c,
-        ph::Primitive<R,Model::thermal> inside,const Model& model,const Law& law,const Correction& correction) const
-    { return ph::evaluate(ph::AdiabaticWall<R>{{c.time,0,0}},c,inside,model,law,correction); }
+    template<class R, class Model, class Law, class Correction, class Errors>
+    KOKKOS_INLINE_FUNCTION auto face(const krona::boundary::FaceContext<R>& c,
+        ph::Primitive<R, Model::thermal> inside, const Model& model, const Law& law,
+        const Correction& correction, const Errors& errors) const {
+        return ph::evaluate_face(ph::AdiabaticWall<R>{{c.time, 0, 0}}, c, inside, model, law, correction, errors);
+    }
 };
 
 /// @brief Checks custom time-dependent conditions and copied parameters across queued applications.
@@ -541,12 +546,12 @@ struct RejectDevice {
     {
         krona::boundary::FaceContext<Real> c;c.nx=1;c.distance=1;
         ph::Primitive<Real,true> s{100000,{-100,0,0},300};
-        if constexpr (Which==0) (void)ph::evaluate(ph::PressureOutlet<Real>{90000,{}},c,s,model);
-        if constexpr (Which==1) (void)ph::evaluate(ph::SupersonicInlet<Real>{100000,300,{-10,0,0}},c,s,model);
-        if constexpr (Which==2) (void)ph::evaluate(ph::TotalConditionsInlet<Real>{200000,400,{1,0,0},false},c,s,model);
+        if constexpr (Which==0) (void)ph::evaluate_face(ph::PressureOutlet<Real>{90000,{}},c,s,model);
+        if constexpr (Which==1) (void)ph::evaluate_face(ph::SupersonicInlet<Real>{100000,300,{-10,0,0}},c,s,model);
+        if constexpr (Which==2) (void)ph::evaluate_face(ph::TotalConditionsInlet<Real>{200000,400,{1,0,0},false},c,s,model);
         if constexpr (Which==3) {
             s.temperature=100;
-            (void)ph::evaluate(ph::TotalConditionsInlet<Real>{200000,1000,{-1,0,0},false},c,s,model);
+            (void)ph::evaluate_face(ph::TotalConditionsInlet<Real>{200000,1000,{-1,0,0},false},c,s,model);
         }
     }
 };

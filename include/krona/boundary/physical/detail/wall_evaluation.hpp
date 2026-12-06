@@ -5,17 +5,7 @@
 
 namespace krona::boundary::physical::detail {
 
-/// @brief Reflects the velocity component normal to a moving wall for the inviscid exterior state.
-/// @tparam Real Floating-point type of the velocity.
-/// @param inside Interior velocity approaching the face.
-/// @param wall Wall velocity.
-/// @param n Outward unit normal.
-template<class Real>
-KOKKOS_INLINE_FUNCTION Vector<Real> mirror_normal_velocity(Vector<Real> inside, Vector<Real> wall, Vector<Real> n) {
-    return inside - n * (Real{2} * (inside - wall).dot(n));
-}
-
-/// @brief Applies a no-slip wall to the physical trace and builds its inviscid exterior state.
+/// @brief Computes pressure, no-slip velocity and temperature at a physical wall.
 /// @tparam Wall AdiabaticWall, IsothermalWall or HeatFluxWall.
 /// @tparam Real Floating-point type of the face state.
 /// @tparam Model Flow model determining whether temperature is present.
@@ -32,8 +22,8 @@ template<class Wall, class Real, class Model, class Law, class Correction, class
     requires (std::is_same_v<Wall, AdiabaticWall<Real>> || std::is_same_v<Wall, IsothermalWall<Real>> ||
               std::is_same_v<Wall, HeatFluxWall<Real>>)
 KOKKOS_INLINE_FUNCTION auto evaluate_numeric(Wall wall, const FaceContext<Real>& c,
-    Primitive<Real, Model::thermal> inside, const Model&, const Law& law,
-    const Correction& correction, const Errors& errors) {
+                                             Primitive<Real, Model::thermal> inside, const Model&, const Law& law,
+                                             const Correction& correction, const Errors& errors) {
     auto face = inside;
     face.pressure += static_cast<Real>(correction.pressure(c));
     face.velocity = wall.velocity;
@@ -46,19 +36,16 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(Wall wall, const FaceContext<Real>&
             const Real increment = static_cast<Real>(correction.temperature(c));
             if (!require_device(Kokkos::isfinite(increment), errors, Error::Relation,
                                 "Physical boundary: invalid temperature correction"))
-                return Evaluation{inside, inside};
+                return inside;
             const auto relation = wall_temperature_relation(wall, c, increment, law);
             if (!require_device(scalar::finite(relation), errors, Error::Relation,
                                 "Physical boundary: invalid wall temperature relation"))
-                return Evaluation{inside, inside};
+                return inside;
             face.temperature = relation.face_value(inside.temperature);
         }
     }
 
-    // The inviscid state mirrors only the normal velocity relative to the moving wall.
-    auto exterior = inside;
-    exterior.velocity = mirror_normal_velocity(inside.velocity, wall.velocity, normal(c));
-    return Evaluation{face, exterior};
+    return face;
 }
 
 /// @brief Keeps tangential flow free and sets the physical trace's normal speed to the wall speed.
@@ -73,8 +60,8 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(Wall wall, const FaceContext<Real>&
 /// @param correction Tangential increments for the physical trace.
 template<class Real, class Model, class Law, class Correction, class Errors>
 KOKKOS_INLINE_FUNCTION auto evaluate_numeric(SlipWall<Real> wall, const FaceContext<Real>& c,
-    Primitive<Real, Model::thermal> inside, const Model&, const Law&,
-    const Correction& correction, const Errors&) {
+                                             Primitive<Real, Model::thermal> inside, const Model&, const Law&,
+                                             const Correction& correction, const Errors&) {
     const auto n = normal(c);
     auto face = inside;
     const auto reconstructed = inside.velocity + correction.velocity(c);
@@ -84,9 +71,7 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(SlipWall<Real> wall, const FaceCont
     if constexpr (Model::thermal)
         face.temperature += static_cast<Real>(correction.temperature(c));
 
-    auto exterior = inside;
-    exterior.velocity = mirror_normal_velocity(inside.velocity, wall.velocity, n);
-    return Evaluation{face, exterior};
+    return face;
 }
 
 /// @brief Uses the slip-wall closure with zero wall velocity for a symmetry plane.
@@ -98,8 +83,8 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(SlipWall<Real> wall, const FaceCont
 /// @param errors Error handler from the common evaluation interface.
 template<class Real, class Model, class Law, class Correction, class Errors>
 KOKKOS_INLINE_FUNCTION auto evaluate_numeric(Symmetry, const FaceContext<Real>& c,
-    Primitive<Real, Model::thermal> inside, const Model& model, const Law& law,
-    const Correction& correction, const Errors& errors) {
+                                             Primitive<Real, Model::thermal> inside, const Model& model, const Law& law,
+                                             const Correction& correction, const Errors& errors) {
     return evaluate_numeric(SlipWall<Real>{}, c, inside, model, law, correction, errors);
 }
 

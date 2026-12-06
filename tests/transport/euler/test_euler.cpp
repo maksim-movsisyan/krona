@@ -250,10 +250,18 @@ void partition_algebra(const Exec& exec)
 
 /// @brief Returns an exterior pressure depending on the face evaluation time.
 struct TimeBoundary {
-    template<class T,class M,class L,class C>
-    KOKKOS_INLINE_FUNCTION auto operator()(const krona::boundary::FaceContext<T>& c,ph::Primitive<T,true> inside,
-        const M&,const L&,const C&)const
-    {inside.pressure=T{1}+static_cast<T>(0.1)*c.time;return ph::Evaluation{inside,inside};}
+    template<class T, class Model, class Law, class Correction, class Errors>
+    KOKKOS_INLINE_FUNCTION auto face(const krona::boundary::FaceContext<T>&, ph::Primitive<T, true> inside,
+                                     const Model&, const Law&, const Correction&, const Errors&) const {
+        return inside;
+    }
+
+    template<class T, class Model, class Law, class Correction, class Errors>
+    KOKKOS_INLINE_FUNCTION auto exterior(const krona::boundary::FaceContext<T>& c, ph::Primitive<T, true> inside,
+                                         const Model&, const Law&, const Correction&, const Errors&) const {
+        inside.pressure = T{1} + static_cast<T>(0.1) * c.time;
+        return inside;
+    }
 };
 
 /// @brief Checks that a custom exterior-state callback receives the requested evaluation time.
@@ -408,7 +416,7 @@ void profiled_walls(const Exec& exec)
     const eu::EulerOperator op{grid.plan,eu::Thermodynamics{gas()}};eu::AssemblyStatus<Exec> status(exec);
     status.begin_async();op.add_residual_async(fields.reconstruction(grid),fields.output(),boundary,status,eu::PreparedExterior{},R{2});(void)status.check();
 
-    // Re-evaluate wall mechanics and compare against the already published exterior states.
+    // Both policies use the same mechanical reflection for the wall patches.
     const auto prepared=fields.snapshot();fields.zero(exec);
     status.begin_async();op.add_residual_async(fields.reconstruction(grid),fields.output(),boundary,status,eu::EvaluatedExterior<>{},R{2});(void)status.check();
     const auto evaluated=fields.snapshot();

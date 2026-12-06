@@ -39,12 +39,4 @@ struct Primitive<Real, true> {
     Real temperature = 0;
 };
 
-/// @brief The two states supplied by a physical boundary condition.
-/// @tparam State Primitive variables of the flow model.
-template<class State>
-struct Evaluation {
-    State face;     ///< Physical face trace, for example the prescribed temperature of a viscous wall.
-    State exterior; ///< Exterior inviscid state used with the interior trace in the numerical flux.
-};
-
 } // namespace krona::boundary::physical

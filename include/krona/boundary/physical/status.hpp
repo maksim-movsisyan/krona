@@ -63,10 +63,11 @@ public:
             host_ = Kokkos::create_mirror(Kokkos::WithoutInitializing, flags_);
         });
     }
-    Status(const Status&) = delete;
-    Status& operator=(const Status&) = delete;
+
     /// @brief Waits for an open batch before releasing its buffers. Use check() to report failures.
     ~Status() { if (pending_) mpi::guarded([&] { exec_.fence("Physical boundary: pending status work completed"); }); }
+    Status(const Status&) = delete;
+    Status& operator=(const Status&) = delete;
 
     /// @brief Opens a batch and queues the reset of its device flags.
     void begin_async() {
@@ -75,6 +76,7 @@ public:
         pending_ = true;
         mpi::guarded([&] { Kokkos::deep_copy(exec_, flags_, 0); });
     }
+
     /// @brief Returns the flag view for a kernel in the current batch.
     /// @param exec Execution instance on which the kernel will run.
     [[nodiscard]] flags_type device_flags(const Exec& exec) const {
@@ -82,6 +84,7 @@ public:
         mpi::require(exec == exec_, "Physical boundary: status execution instance mismatch");
         return flags_;
     }
+
     /// @brief Reports whether begin_async() opened a batch that check() has yet to close.
     [[nodiscard]] bool pending() const noexcept { return pending_; }
     /// @brief Local blocking completion and fatal diagnostics; no MPI collective.
@@ -101,6 +104,7 @@ public:
         require_clear(E::State, "Physical boundary: invalid face or exterior primitive state");
         require_clear(E::Output, "Physical boundary: unrepresentable primitive output");
     }
+    
 private:
     /// @brief Reports a failure if any face in the completed batch marked this category.
     void require_clear(Error e, const char* message) const

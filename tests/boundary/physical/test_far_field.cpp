@@ -42,9 +42,8 @@ void characteristics(const Exec& exec) {
             inside.velocity.x = -700;
             ambient.velocity.x = -800;
         }
-        const auto result = ph::evaluate(ambient, context, inside, model);
-        states(i, 0) = result.face;
-        states(i, 1) = result.exterior;
+        states(i, 0) = ph::evaluate_face(ambient, context, inside, model);
+        states(i, 1) = ph::evaluate_exterior(ambient, context, inside, model);
     });
     const auto host = host_snapshot(exec, states);
     const Real tolerance = Real{64} * Kokkos::epsilon_v<Real>;

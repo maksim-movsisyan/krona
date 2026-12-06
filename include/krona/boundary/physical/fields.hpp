@@ -71,11 +71,11 @@ struct PrimitiveViews {
     /// @param s State to check against all destination component types.
     template<class Real>
     KOKKOS_INLINE_FUNCTION bool can_store(const Primitive<Real,thermal>& s) const {
-        bool ok=detail::representable<typename P::non_const_value_type>(s.pressure)&&
-            detail::representable<typename U::non_const_value_type>(s.velocity.x)&&
-            detail::representable<typename V::non_const_value_type>(s.velocity.y)&&
+        bool ok = detail::representable<typename P::non_const_value_type>(s.pressure) &&
+            detail::representable<typename U::non_const_value_type>(s.velocity.x) &&
+            detail::representable<typename V::non_const_value_type>(s.velocity.y) &&
             detail::representable<typename W::non_const_value_type>(s.velocity.z);
-        if constexpr (thermal) ok=ok&&detail::representable<typename T::non_const_value_type>(s.temperature);
+        if constexpr (thermal) ok = ok && detail::representable<typename T::non_const_value_type>(s.temperature);
         return ok;
     }
 
@@ -108,11 +108,11 @@ struct PrimitiveViews {
 
 /// @brief Binds rank-one views of pressure and the three Cartesian velocity components.
 template<class P,class U,class V,class W>
-auto primitive_components(P p,U u,V v,W w) { return PrimitiveViews<P,U,V,W>{p,u,v,w,{}}; }
+auto primitive_components(P p, U u, V v, W w) { return PrimitiveViews<P,U,V,W>{p,u,v,w,{}}; }
 
 /// @brief Binds rank-one views of pressure, Cartesian velocity and temperature.
 template<class P,class U,class V,class W,class T>
-auto primitive_components(P p,U u,V v,W w,T t) { return PrimitiveViews<P,U,V,W,T>{p,u,v,w,t}; }
+auto primitive_components(P p, U u, V v, W w, T t) { return PrimitiveViews<P,U,V,W,T>{p,u,v,w,t}; }
 
 /// @brief Extracts the components from a scalar pressure field and a three-component velocity field.
 template<class P,class Velocity>

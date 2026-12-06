@@ -87,8 +87,8 @@ KOKKOS_INLINE_FUNCTION bool try_boundary_reconstruction(const boundary::FaceCont
         velocity_normal = velocity.normal_gradient(owner.velocity);
         heat_prescribed = true;
     } else {
-        face = physical::evaluate(condition, context, owner, model, boundary::scalar::NoFluxLaw{},
-                                  physical::Corrections<>{}, TrialErrors{&bad}).face;
+        face = physical::evaluate_face(condition, context, owner, model, boundary::scalar::NoFluxLaw{},
+                                  physical::Corrections<>{}, TrialErrors{&bad});
         if (bad) return false;
 
         // The far field uses zero normal viscous gradients independently of the inviscid trace.

@@ -67,15 +67,14 @@ backflow(PressureOutlet<Real> specified, const FaceContext<Real>& c, Primitive<R
     }
 }
 
-/// @brief Uses the reservoir inlet state as both the physical and inviscid trace.
-template<class Real, class Model, class Law, class Correction, class Errors>
-KOKKOS_INLINE_FUNCTION auto evaluate_numeric(TotalConditionsInlet<Real> specified, const FaceContext<Real>& c,
-                                             Primitive<Real, Model::thermal> inside, const Model& model,
-                                             const Law&, const Correction&,
-                                             [[maybe_unused]] const Errors& errors) {
+/// @brief Recovers the static state at a reservoir inlet.
+template<class Real, class Model, class Correction, class Errors>
+KOKKOS_INLINE_FUNCTION auto evaluate_open(TotalConditionsInlet<Real> specified, const FaceContext<Real>& c,
+                                          Primitive<Real, Model::thermal> inside, const Model& model,
+                                          const Correction&,
+                                          [[maybe_unused]] const Errors& errors) {
 
-    const auto face = inlet(specified, c, inside, model, errors);
-    return Evaluation{face, face};
+    return inlet(specified, c, inside, model, errors);
 }
 
 /// @brief Estimates roundoff in the projected velocity and acoustic compatibility at a pressure outlet.
@@ -88,11 +87,11 @@ KOKKOS_INLINE_FUNCTION Real pressure_outlet_roundoff(Vector<Real> velocity, Real
 
 /// @brief Applies an outlet pressure, including extrapolation or backflow when indicated by the normal
 /// velocity.
-template<class Real, class Model, class Law, class Correction, class Errors>
-KOKKOS_INLINE_FUNCTION auto evaluate_numeric(PressureOutlet<Real> specified, const FaceContext<Real>& c,
-                                             Primitive<Real, Model::thermal> inside, const Model& model,
-                                             const Law&, const Correction& correction,
-                                             [[maybe_unused]] const Errors& errors) {
+template<class Real, class Model, class Correction, class Errors>
+KOKKOS_INLINE_FUNCTION auto evaluate_open(PressureOutlet<Real> specified, const FaceContext<Real>& c,
+                                          Primitive<Real, Model::thermal> inside, const Model& model,
+                                          const Correction& correction,
+                                          [[maybe_unused]] const Errors& errors) {
     auto face = inside;
     const auto n = normal(c);
     const Real un = inside.velocity.dot(n);
@@ -101,15 +100,12 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(PressureOutlet<Real> specified, con
             const auto qi = model.thermodynamic(inside);
             // An outward supersonic state carries all characteristics out of the domain.
             if (un >= qi.sound_speed)
-                return Evaluation{inside, inside};
+                return inside;
             const Real roundoff = pressure_outlet_roundoff(inside.velocity, static_cast<Real>(qi.sound_speed));
             if (un < -roundoff)
                 face = backflow(specified, c, inside, model, errors);
             else {
-                if constexpr (requires {
-                                  model.characteristics.outlet(model.eos, c, inside, specified.pressure,
-                                                               errors);
-                              })
+                if constexpr (requires { model.characteristics.outlet(model.eos, c, inside, specified.pressure, errors); })
                     face = model.characteristics.outlet(model.eos, c, inside, specified.pressure, errors);
                 else
                     face = model.characteristics.outlet(model.eos, c, inside, specified.pressure);
@@ -131,15 +127,15 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(PressureOutlet<Real> specified, con
         }
     }
 
-    return Evaluation{face, face};
+    return face;
 }
 
 /// @brief Prescribes incompressible inlet velocity and extrapolates pressure from the interior.
-template<class Real, class Model, class Law, class Correction, class Errors>
-KOKKOS_INLINE_FUNCTION auto evaluate_numeric(VelocityInlet<Real> specified, const FaceContext<Real>& c,
-                                             Primitive<Real, Model::thermal> inside, const Model&, const Law&,
-                                             const Correction& correction,
-                                             [[maybe_unused]] const Errors& errors) {
+template<class Real, class Model, class Correction, class Errors>
+KOKKOS_INLINE_FUNCTION auto evaluate_open(VelocityInlet<Real> specified, const FaceContext<Real>& c,
+                                          Primitive<Real, Model::thermal> inside, const Model&,
+                                          const Correction& correction,
+                                          [[maybe_unused]] const Errors& errors) {
     if constexpr (Model::compressible)
         errors.fail(Error::Unsupported,
                     "Physical boundary: VelocityInlet currently targets incompressible flow");
@@ -149,15 +145,15 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(VelocityInlet<Real> specified, cons
     if constexpr (Model::thermal)
         face.temperature = specified.temperature;
 
-    return Evaluation{face, face};
+    return face;
 }
 
 /// @brief Builds the prescribed supersonic state and checks that its normal velocity is supersonic inward.
-template<class Real, class Model, class Law, class Correction, class Errors>
-KOKKOS_INLINE_FUNCTION auto evaluate_numeric(SupersonicInlet<Real> specified, const FaceContext<Real>& c,
-                                             Primitive<Real, Model::thermal> inside, const Model& model,
-                                             const Law&, const Correction&,
-                                             [[maybe_unused]] const Errors& errors) {
+template<class Real, class Model, class Correction, class Errors>
+KOKKOS_INLINE_FUNCTION auto evaluate_open(SupersonicInlet<Real> specified, const FaceContext<Real>& c,
+                                          Primitive<Real, Model::thermal> inside, const Model& model,
+                                          const Correction&,
+                                          [[maybe_unused]] const Errors& errors) {
     auto face = inside;
     if constexpr (Model::compressible) {
         face = {specified.pressure, specified.velocity, specified.temperature};
@@ -167,37 +163,36 @@ KOKKOS_INLINE_FUNCTION auto evaluate_numeric(SupersonicInlet<Real> specified, co
         // even when a characteristic still leaves the domain through this face.
         if (!(face.velocity.dot(normal(c)) < -model.thermodynamic(face).sound_speed))
             errors.fail(Error::Characteristics, "Physical boundary: prescribed supersonic inlet is not "
-                                                "supersonic in the inward normal direction");
+                                              "supersonic in the inward normal direction");
     } else
         errors.fail(Error::Unsupported, "Physical boundary: supersonic inlet requires compressible flow");
-    return Evaluation{face, face};
+    return face;
 }
 
 /// @brief Extrapolates the interior state and checks that all normal characteristics travel outward.
-template<class Real, class Model, class Law, class Correction, class Errors>
+template<class Real, class Model, class Correction, class Errors>
 KOKKOS_INLINE_FUNCTION auto
-evaluate_numeric(SupersonicOutlet, const FaceContext<Real>& c, Primitive<Real, Model::thermal> inside,
-                 const Model& model, const Law&, const Correction&, [[maybe_unused]] const Errors& errors) {
+evaluate_open(SupersonicOutlet, const FaceContext<Real>& c, Primitive<Real, Model::thermal> inside,
+              const Model& model, const Correction&, [[maybe_unused]] const Errors& errors) {
     if constexpr (Model::compressible) {
         if (!(inside.velocity.dot(normal(c)) >= model.thermodynamic(inside).sound_speed))
             errors.fail(Error::Characteristics,
                         "Physical boundary: supersonic outlet has an incoming characteristic");
     } else
         errors.fail(Error::Unsupported, "Physical boundary: supersonic outlet requires compressible flow");
-    return Evaluation{inside, inside};
+    return inside;
 }
 
-/// @brief Builds the physical and inviscid exterior trace using the model's far-field closure.
-template<class Real, class Model, class Law, class Correction, class Errors>
-KOKKOS_INLINE_FUNCTION auto evaluate_numeric(FarField<Real> specified, const FaceContext<Real>& c,
-                                             Primitive<Real, Model::thermal> inside, const Model& model,
-                                             const Law&, const Correction&, const Errors& errors) {
+/// @brief Recovers the characteristic boundary state using the model's far-field closure.
+template<class Real, class Model, class Correction, class Errors>
+KOKKOS_INLINE_FUNCTION auto evaluate_open(FarField<Real> specified, const FaceContext<Real>& c,
+                                          Primitive<Real, Model::thermal> inside, const Model& model,
+                                          const Correction&, const Errors& errors) {
     if constexpr (has_far_field<Real, Model>) {
-        const auto face = model.characteristics.far_field(model.eos, c, inside, specified, errors);
-        return Evaluation{face, face};
+        return model.characteristics.far_field(model.eos, c, inside, specified, errors);
     } else {
         errors.fail(Error::Unsupported, "Physical boundary: far field requires a compatible compressible characteristic model");
-        return Evaluation{inside, inside};
+        return inside;
     }
 }
 

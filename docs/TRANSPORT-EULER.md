@@ -187,8 +187,8 @@ Two states enter the boundary Riemann problem: the reconstructed **interior trac
 
 | Closure | Exterior-state construction |
 | --- | --- |
-| `PreparedExterior{}` (default residual closure) | Uses stored face primitives for total-condition inlets, supersonic inlets and pressure outlets. Mechanical walls reflect the interior normal velocity relative to the wall. Other conditions use `physical::evaluate(...).exterior`. |
-| `EvaluatedExterior<>{}` | Re-evaluates the physical condition from the reconstructed interior trace. Mechanical walls/symmetry keep their inviscid mirror treatment. It accepts optional law/correction members for coupled/custom conditions. |
+| `PreparedExterior{}` (default residual closure) | Uses stored face primitives for total-condition inlets, supersonic inlets, velocity inlets, pressure outlets and far field. Other conditions use `physical::evaluate_exterior()` with the interior trace. |
+| `EvaluatedExterior<>{}` | Calls `physical::evaluate_exterior()` with the reconstructed interior trace. Optional law and correction members supply inputs to custom exterior methods. |
 | Custom closure | Device-callable `(context, typed_condition, inside, prepared_face, model) -> physical::Primitive<Real,true>`. Must compile for all manager alternatives and return an admissible exterior state. |
 
 For `PreparedExterior`, allocate the extended primitive field and fill the

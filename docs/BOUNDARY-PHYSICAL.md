@@ -1,6 +1,6 @@
 # Physical boundary conditions
 
-`krona::boundary::physical` evaluates coupled pressure, velocity and optional temperature conditions on exterior faces. It fills physical face slots or supplies two states to a caller's kernel. It performs no halo exchange, numerical flux evaluation or equation solve.
+`krona::boundary::physical` evaluates coupled pressure, velocity and optional temperature conditions on exterior faces. It supplies physical face values for gradients and viscous operators, and exterior states for inviscid numerical fluxes. Each state has its own evaluator.
 
 ## Contents
 
@@ -10,7 +10,7 @@
 - [4. Built-in conditions](#4-built-in-conditions)
 - [5. Profiles and parameter providers](#5-profiles-and-parameter-providers)
 - [6. Corrections and affine helpers](#6-corrections-and-affine-helpers)
-- [7. Read interior states and consume both traces](#7-read-interior-states-and-consume-both-traces)
+- [7. Evaluate states with a manager](#7-evaluate-states-with-a-manager)
 - [8. Your own kernel](#8-your-own-kernel)
 - [9. A custom coupled condition](#9-a-custom-coupled-condition)
 - [10. Configuration](#10-configuration)
@@ -25,19 +25,18 @@
 | Numeric conditions (`conditions.hpp`) | Store prescribed values and policy flags. |
 | `Profiled<Condition, Provider>` (`profiles.hpp`) | Stores a provider that constructs one numeric condition at the current face/time. Factories combine individual scalar/vector providers. |
 | `PrimitiveViews` (`fields.hpp`) | Binds existing pressure, three velocity components and optional temperature. No field-value copy or allocation. |
-| `evaluate()` | Device-local evaluation of one condition and interior state. Returns `Evaluation{face, exterior}`. |
+| `evaluate_face()` (`evaluate.hpp`) | Computes one physical face value from the supplied interior state and corrections. |
+| `evaluate_exterior()` (`inviscid/evaluate.hpp`) | Computes one exterior state from the interior trace for the numerical flux. |
 | `Status<Exec>` | Owns reusable device flags and a host mirror for explicitly checked submissions. |
 
 `Primitive<Real, false>` contains pressure and velocity; `Primitive<Real, true>` also contains temperature. States remain in this module. `Vector<Real>` and `Matrix<Real>` name the common `math::Vector3` and `math::Matrix3` types.
 
-**The two returned states have different purposes:**
-
 | State | Meaning |
 | --- | --- |
-| `face` | Physical face-centred trace: includes prescribed no-slip velocity and viscous wall temperature. |
-| `exterior` | Exterior inviscid state for a numerical boundary flux; not a stored ghost-cell value. |
+| Physical face value | A sample at the face centroid. It includes prescribed no-slip velocity and viscous wall temperature. `apply_async()` writes this sample into the extended primitive fields. |
+| Inviscid exterior state | The state paired with the reconstructed interior trace by an inviscid flux operator. To save exterior states, supply an output view in the callback and keep it alive until the kernels complete. |
 
-For a stationary isothermal wall, the face has zero velocity and the wall temperature. The exterior keeps interior pressure, temperature and tangential velocity, and reverses normal velocity. `apply_async()` stores **only `face`**, never exterior or conservative states.
+For a stationary isothermal wall, the physical face velocity is zero and the temperature is prescribed. The exterior state keeps the interior pressure, temperature and tangential velocity, and reverses the normal velocity. Its evaluation samples the wall velocity. Both evaluators use the same characteristic relations on open boundaries. Their values coincide when the relation receives the same interior state and parameters.
 
 ## 2. Models and mesh contracts
 
@@ -249,33 +248,41 @@ Projection is `(x_f - x_P - h*n)·grad(T_P)`. Views must be accessible and long 
 
 `no_slip_relation()` and `slip_relation()` return `VelocityRelation<Real>`: matrix/vector affine expressions for face velocity and outward normal derivative. Slip uses `I - n*n^T`, so its component coupling generally needs a full matrix. `wall_temperature_relation(numeric_wall, context, increment, law)` returns the scalar affine temperature relation. Helpers contain no area factor, allocation, launch or synchronization; direct callers supply valid geometry/parameters.
 
-## 7. Read interior states and consume both traces
+## 7. Evaluate states with a manager
 
-`evaluate_async(sink, reader, status, law, correction, time)` calls device `reader(context, typed_condition)`, evaluates the closure and then calls `sink(context, evaluation)` for successful faces. Use a custom reader for reconstructed interior traces. Optional `reader.validate<Exec>(owned_count)` checks host metadata before submission.
+`evaluate_face_async(sink, reader, status, law, correction, time)` computes physical face values.
+`evaluate_exterior_async(sink, reader, status, law, correction, time)` computes inviscid exterior states.
+Both call the device reader as `reader(context, typed_condition)` and deliver successful results to
+`sink(context, state)`. Use `OwnerReader` to read cell values or provide a reader for reconstructed traces.
+A reader can implement `validate<Exec>(owned_count)` to check host metadata before kernel submission.
 
-For example, define this sink at namespace scope:
+`evaluate_face_async()` requires a heat-flux conversion law when an assigned condition needs it.
+The inviscid wall closure uses wall velocity, so `evaluate_exterior_async()` accepts a heat-flux wall
+with the default law. An explicit law in that call is forwarded to custom exterior methods.
+
+For example, define a sink at namespace scope and use it to store one state per boundary face:
 
 ```cpp
-struct SaveTraces {
-    Kokkos::View<State*, Space> face, exterior;
+struct SaveState {
+    Kokkos::View<State*, Space> values;
+
     KOKKOS_INLINE_FUNCTION void operator()(const bc::FaceContext<Real>& c,
-                                          const ph::Evaluation<State>& result) const
-    { face(c.boundary_index) = result.face; exterior(c.boundary_index) = result.exterior; }
+                                           const State& state) const {
+        values(c.boundary_index) = state;
+    }
 };
 ```
 
-Then launch:
-
 ```cpp
 const auto boundary_count = layout.required_field_size() - static_cast<std::size_t>(host_mesh.n_cells);
-Kokkos::View<State*, Space> face_trace("face_trace", boundary_count);
-Kokkos::View<State*, Space> exterior_state("exterior_state", boundary_count);
+Kokkos::View<State*, Space> exterior("exterior", boundary_count);
 status.begin_async();
-boundary.evaluate_async(SaveTraces{face_trace, exterior_state}, ph::OwnerReader{primitive}, status, heat_law);
+boundary.evaluate_exterior_async(SaveState{exterior}, ph::OwnerReader{primitive}, status);
 status.check();
 ```
 
-The manager checks returned states, not a custom sink's arithmetic/output buffers. Validate those yourself. Several faces can share an owner; accumulation into owner-cell arrays needs atomics or another safe strategy.
+Validate custom sink buffers and arithmetic at the call site. Several faces can share an owner,
+so accumulation into owner-cell arrays requires atomics or another safe strategy.
 
 ## 8. Your own kernel
 
@@ -284,9 +291,9 @@ The manager checks returned states, not a custom sink's arithmetic/output buffer
 This kernel uses the same status buffer for checked direct evaluation:
 
 ```cpp
-template<class Reader, class Law>
+template<class Reader>
 struct BoundaryKernel {
-    Model model; Reader reader; Law law;
+    Model model; Reader reader;
     typename ph::Status<Exec>::flags_type flags;
     Kokkos::View<State*, Space> exterior;
     template<class Condition>
@@ -294,9 +301,9 @@ struct BoundaryKernel {
     {
         bool failed = false; // Local to this executing thread.
         const ph::DeviceErrors errors{flags, &failed};
-        const auto result = ph::evaluate(condition, c, reader(c, condition), model,
-                                         law, ph::Corrections<>{}, errors);
-        if (!failed) exterior(c.boundary_index) = result.exterior;
+        const auto state = ph::evaluate_exterior(condition, c, reader(c, condition), model,
+                                                 bc::scalar::NoFluxLaw{}, ph::Corrections<>{}, errors);
+        if (!failed) exterior(c.boundary_index) = state;
     }
 };
 ```
@@ -306,8 +313,8 @@ Launch on the manager's execution instance:
 ```cpp
 const auto reader = ph::OwnerReader{primitive};
 status.begin_async();
-boundary.for_each_face_async(BoundaryKernel<decltype(reader), decltype(heat_law)>{
-    model, reader, heat_law, status.device_flags(exec), exterior_state}, Real{0.5});
+boundary.for_each_face_async(BoundaryKernel<decltype(reader)>{
+    model, reader, status.device_flags(exec), exterior_state}, Real{0.5});
 status.check();
 ```
 
@@ -315,7 +322,11 @@ Raw callbacks must validate their buffer extents, time/helper inputs and any con
 
 ## 9. A custom coupled condition
 
-Use providers for prescribed data. Implement a custom condition when the closure depends on the interior state or changes its mathematics. It returns `Evaluation<State>` from `(context, inside, model, law, correction[, errors])`.
+Use providers for prescribed data. A custom condition supplies a device-callable `face` method
+for physical values, an `exterior` method for inviscid states, or both. Each receives
+`(context, inside, model, law, correction, errors)` and returns a primitive state with the
+same type as `inside`. Implement the methods used by the consuming operations for every
+condition type in the manager's variant, including types that are unassigned on a rank.
 
 This example models a no-slip Newton-cooling wall with conductivity `k`, transfer coefficient `H`, and ambient temperature `T_inf`. With `alpha = H*h/k`, its trace is `(T_P + delta + alpha*T_inf)/(1 + alpha)`:
 
@@ -330,28 +341,36 @@ struct ConvectiveWall {
     template<class M> void validate(const M&) const
     { krona::mpi::require(M::thermal && valid_parameters(), "ConvectiveWall: invalid model or parameters"); }
     template<class M, class Law, class Correction, class Errors>
-    KOKKOS_INLINE_FUNCTION auto operator()(const bc::FaceContext<Real>& c,
+    KOKKOS_INLINE_FUNCTION auto face(const bc::FaceContext<Real>& c,
         ph::Primitive<Real, M::thermal> inside, const M& model,
         const Law& law, const Correction& correction, const Errors& errors) const
     {
         if constexpr (!M::thermal) {
             errors.fail(ph::Error::Unsupported, "ConvectiveWall needs temperature");
-            return ph::Evaluation{inside, inside};
+            return inside;
         } else {
             if (!valid_parameters()) {
                 errors.fail(ph::Error::Relation, "ConvectiveWall: invalid parameters");
-                return ph::Evaluation{inside, inside};
+                return inside;
             }
             const Real alpha = transfer*c.distance/conductivity;
             const Real delta = static_cast<Real>(correction.temperature(c));
             if (!Kokkos::isfinite(alpha) || !Kokkos::isfinite(delta)) {
                 errors.fail(ph::Error::Relation, "ConvectiveWall: invalid relation inputs");
-                return ph::Evaluation{inside, inside};
+                return inside;
             }
             const Real wall_temperature = (inside.temperature + delta + alpha*ambient)/(Real{1} + alpha);
-            return ph::evaluate(ph::IsothermalWall<Real>{wall_temperature, {}},
-                                c, inside, model, law, correction, errors);
+            return ph::evaluate_face(ph::IsothermalWall<Real>{wall_temperature, {}},
+                                     c, inside, model, law, correction, errors);
         }
+    }
+
+    template<class M, class Law, class Correction, class Errors>
+    KOKKOS_INLINE_FUNCTION auto exterior(const bc::FaceContext<Real>& c,
+        ph::Primitive<Real, M::thermal> inside, const M& model,
+        const Law& law, const Correction& correction, const Errors& errors) const
+    {
+        return ph::evaluate_exterior(ph::AdiabaticWall<Real>{}, c, inside, model, law, correction, errors);
     }
 };
 ```
@@ -369,7 +388,10 @@ coupled.apply_async(primitive, status, heat_law);
 status.check();
 ```
 
-Custom conditions may keep the old five-argument callable interface; a sixth error-handler argument enables deferred failure reporting. Use `errors.fail(ph::Error::..., "message")` and return an evaluation of the correct shape; failed results are not delivered to the sink. Pass the handler to nested `physical::evaluate()` calls. Conditions needing an explicit flux law specialize `ph::requires_flux_law<YourCondition>` and must still compile for unassigned alternatives with `NoFluxLaw`.
+Report a failed condition with `errors.fail(ph::Error::..., "message")` and return a primitive
+state of the required type. The manager skips the sink for that face. Forward the handler to
+nested evaluator calls. Specialize `ph::requires_flux_law<YourCondition>` if the face method
+requires a law. The face method must still compile with `NoFluxLaw` for unassigned variants.
 
 ## 10. Configuration
 
@@ -499,14 +521,14 @@ type = "REJECT"
 | `configure_tabulated()` | Collective CSV loads, local interpolation and completed host-to-device copies. |
 | Profile factories and field-binding helpers | Construct parameter/descriptor objects; no field-value copies or work submission. |
 | `status.begin_async()` | Queues flag reset; the previous batch must have been checked. |
-| `apply_async()`, `evaluate_async()` | Host checks and kernel submission; no final fence. Require a begun status on the layout's execution instance. |
+| `apply_async()`, `evaluate_face_async()`, `evaluate_exterior_async()` | Host checks and kernel submission; no final fence. Require a begun status on the layout's execution instance. |
 | `for_each_face_async()` | Submits callback kernels without a final fence. |
 | `for_each_patch()` | Completes host dispatch, not visitor-launched kernels. |
 | `status.check()` | Local blocking flag copy/fence and fatal diagnostics; no MPI collective. |
 
 Standard checks record invalid sampled parameters, interior/returned states, BC compatibility and wall relations; affected faces skip their sink/write. No rollback occurs. Host contract failures use `mpi::require`; unexpected host exceptions are caught by `mpi::guarded`. Check before consuming a batch's results. A fence alone does not inspect its flags.
 
-EOS/material/custom-policy routines retain their own domains and error handling; an internal abort cannot be intercepted by `Status`. Custom characteristic policies may accept an extra error-handler argument and propagate it; old signatures remain supported for valid inputs. Direct `physical::evaluate()` without an explicit handler uses `Kokkos::abort` on BC errors.
+EOS/material/custom-policy routines retain their own domains and error handling; an internal abort cannot be intercepted by `Status`. Custom characteristic policies can accept and propagate an explicit error handler. Direct calls to `evaluate_face()` or `evaluate_exterior()` use `Kokkos::abort` on boundary errors when the caller omits a handler.
 
 Queue dependent producers, boundary work and consumers on one execution instance, or synchronize explicitly across instances/host/MPI. `_async` provides no portable completion guarantee even if a CPU backend executes immediately. Reuse one status across several managers/submissions on that instance, then check once.
 

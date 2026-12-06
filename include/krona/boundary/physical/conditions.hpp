@@ -93,9 +93,9 @@ enum class BackflowMode {
 template<class Real = ComputeReal>
 struct Backflow {
     BackflowMode mode = BackflowMode::Reject; ///< Treatment applied when the normal velocity points inward.
-    TotalConditionsInlet<Real> reservoir;    ///< Compressible reservoir for TotalConditions.
-    Vector<Real> direction{};                ///< Inward direction for DirectionTemperature.
-    Real temperature = 0;                    ///< Temperature for thermal incompressible backflow.
+    TotalConditionsInlet<Real> reservoir;     ///< Compressible reservoir for TotalConditions.
+    Vector<Real> direction{};                 ///< Inward direction for DirectionTemperature.
+    Real temperature = 0;                     ///< Temperature for thermal incompressible backflow.
 };
 
 /// @brief Prescribes outlet pressure with an explicit policy for reverse flow.
