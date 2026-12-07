@@ -103,7 +103,7 @@ KOKKOS_INLINE_FUNCTION bool try_boundary_reconstruction(const boundary::FaceCont
             if constexpr (Model::compressible && requires { model.thermodynamic(owner).sound_speed; }) {
                 if (face_normal_speed < R{0}) {
                     const R sound_speed = static_cast<R>(model.thermodynamic(owner).sound_speed);
-                    const R roundoff = physical::detail::pressure_outlet_roundoff(owner.velocity, sound_speed);
+                    const R roundoff = physical::detail::outlet_normal_roundoff(owner.velocity, sound_speed);
                     extrapolate_diffusion = face_normal_speed >= -roundoff;
                 }
             }

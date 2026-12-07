@@ -17,8 +17,8 @@ name = "out"
 family = ""
 source_type = "UserDefined"
 global_face_count = 120
-type = "PRESSURE_OUTLET"
-pressure = 1669.4394
+type = "SUPERSONIC_OUTLET"
+allow_subsonic = true
 
 
 [[boundary_condition]]

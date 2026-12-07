@@ -10,6 +10,7 @@ namespace krona::boundary::physical::detail {
 template<class Real> Symmetry condition_cast(Symmetry c) {
     return c;
 }
+/// @brief Copies the outlet policy into the manager's numeric condition set.
 template<class Real> SupersonicOutlet condition_cast(SupersonicOutlet c) {
     return c;
 }

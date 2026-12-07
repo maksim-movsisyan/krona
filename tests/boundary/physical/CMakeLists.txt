@@ -8,7 +8,7 @@ target_compile_definitions(krona_test_physical_boundary PRIVATE
 if(NOT MPIEXEC_EXECUTABLE)
     message(FATAL_ERROR "Physical boundary tests require an MPI launcher")
 endif()
-foreach(case IN ITEMS thermodynamics walls evaluate incompressible thermal_liquid extension characteristics relations
+foreach(case IN ITEMS thermodynamics walls evaluate incompressible thermal_liquid extension characteristics supersonic_outlet relations
                       visitation configuration empty custom distributed)
     set(ranks 1) 
     if(case STREQUAL "distributed")

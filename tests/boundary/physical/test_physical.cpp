@@ -403,6 +403,65 @@ void characteristic_case(const Exec& exec)
     check(h(0,25) < Real{0},"Roundoff case exercises the negative sign after pressure recovery");
 }
 
+/// @brief Checks outlet policy flags from TOML on physical and inviscid face evaluations.
+void supersonic_outlet_case(const Exec& exec)
+{
+    const auto config = ph::parse_config(R"(
+[[boundary_condition]]
+patch_id = 0
+name = "strict"
+type = "SUPERSONIC_OUTLET"
+
+[[boundary_condition]]
+patch_id = 1
+name = "relaxed"
+type = "SUPERSONIC_OUTLET"
+allow_subsonic = true
+)");
+    const auto strict = std::get<ph::SupersonicOutlet>(config.patches[0].condition);
+    const auto relaxed = std::get<ph::SupersonicOutlet>(config.patches[1].condition);
+    check(!strict.allow_subsonic && relaxed.allow_subsonic, "Parse both supersonic outlet policies");
+
+    constexpr int cases = 5;
+    Kokkos::View<int*[2], Memory> results("outlet_states", cases);
+    Kokkos::View<int**, Memory> flags("outlet_errors", cases, static_cast<int>(ph::Error::Count));
+    const auto model = gas_model();
+    Kokkos::parallel_for("test/supersonic_outlet", Kokkos::RangePolicy<Exec>(exec, 0, cases),
+        KOKKOS_LAMBDA(int i) {
+            krona::boundary::FaceContext<Real> c;
+            c.nx = 1;
+            krona::flow::Primitive<Real, true> inside{100000, {0, 20, 30}, 300};
+            const auto a = static_cast<Real>(model.thermodynamic(inside).sound_speed);
+            const Kokkos::Array<Real, cases> speeds{a, a / 2, a / 2, -Kokkos::epsilon_v<Real> * a, -a / 2};
+            inside.velocity.x = speeds[i];
+            const auto outlet = i < 2 ? strict : relaxed;
+            bool failed = false;
+            const ph::DeviceErrors errors{Kokkos::subview(flags, i, Kokkos::ALL()), &failed};
+            const auto check_state = [&](const auto& state) {
+                if (failed) return 1;
+                const bool copied = state.pressure == inside.pressure && state.temperature == inside.temperature &&
+                    state.velocity.x == inside.velocity.x && state.velocity.y == inside.velocity.y &&
+                    state.velocity.z == inside.velocity.z;
+                return copied ? 0 : 2;
+            };
+            const auto face = ph::evaluate_face(outlet, c, inside, model, scalar::NoFluxLaw{}, ph::Corrections<>{}, errors);
+            results(i, 0) = check_state(face);
+            failed = false;
+            const auto exterior = ph::evaluate_exterior(outlet, c, inside, model,
+                                                        scalar::NoFluxLaw{}, ph::Corrections<>{}, errors);
+            results(i, 1) = check_state(exterior);
+        });
+    const auto states = host_snapshot(exec, results);
+    const auto diagnostics = host_snapshot(exec, flags);
+    for (int i = 0; i < cases; ++i) {
+        const int rejected = i == 1 || i == 4;
+        equal(states(i, 0), rejected, "Physical face respects the outlet policy and copies accepted states");
+        equal(states(i, 1), rejected, "Inviscid exterior respects the outlet policy and copies accepted states");
+        equal(diagnostics(i, static_cast<int>(ph::Error::Characteristics)), rejected,
+              "Rejected outlet flow reports a characteristic error");
+    }
+}
+
 /// @brief Checks coupled velocity relations and correction-aware scalar thermal relations.
 void relations_case(const Exec& exec)
 {
@@ -679,7 +738,8 @@ int main(int argc,char** argv)
 {
     const std::array cases{Case{"thermodynamics",thermodynamics_case},Case{"walls",walls_case},Case{"evaluate",evaluate_case},
         Case{"incompressible",incompressible_case},Case{"thermal_liquid",thermal_liquid_case},Case{"extension",extension_case},
-        Case{"characteristics",characteristic_case},Case{"relations",relations_case},
+        Case{"characteristics",characteristic_case},Case{"supersonic_outlet",supersonic_outlet_case},
+        Case{"relations",relations_case},
         Case{"visitation",visitation_case},Case{"configuration",configuration_case},Case{"empty",empty_case},
         Case{"custom",custom_case},Case{"distributed",distributed_case},Case{"reject_reverse",reject_reverse},
         Case{"reject_supersonic",reject_supersonic},Case{"reject_direction",reject_direction},Case{"reject_choking",reject_choking},

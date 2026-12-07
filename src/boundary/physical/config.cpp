@@ -158,8 +158,8 @@ private:
             return static_flow<FarField<double>>(table, "far field");
         }
         if (type == "SUPERSONIC_OUTLET" || type == "OUTLET_SUPERSONIC") {
-            keys(table, {"type"});
-            return SupersonicOutlet{};
+            keys(table, {"type", "allow_subsonic"});
+            return SupersonicOutlet{reader_.boolean(table, "allow_subsonic", false)};
         }
         if (type == "VELOCITY_INLET") {
             keys(table, {"type", "velocity", "temperature"});

@@ -77,9 +77,11 @@ KOKKOS_INLINE_FUNCTION auto evaluate_open(TotalConditionsInlet<Real> specified, 
     return inlet(specified, c, inside, model, errors);
 }
 
-/// @brief Estimates roundoff in the projected velocity and acoustic compatibility at a pressure outlet.
+/// @brief Estimates roundoff near zero normal velocity at a compressible outlet.
+/// @param velocity Interior velocity whose projection determines the flow direction.
+/// @param sound_speed Local sound speed, which sets the scale of acoustic compatibility.
 template<class Real>
-KOKKOS_INLINE_FUNCTION Real pressure_outlet_roundoff(Vector<Real> velocity, Real sound_speed) {
+KOKKOS_INLINE_FUNCTION Real outlet_normal_roundoff(Vector<Real> velocity, Real sound_speed) {
     const Real scale = Kokkos::max(sound_speed, Kokkos::max(Kokkos::abs(velocity.x),
         Kokkos::max(Kokkos::abs(velocity.y), Kokkos::abs(velocity.z))));
     return Real{8} * Kokkos::epsilon_v<Real> * scale;
@@ -101,7 +103,7 @@ KOKKOS_INLINE_FUNCTION auto evaluate_open(PressureOutlet<Real> specified, const 
             // An outward supersonic state carries all characteristics out of the domain.
             if (un >= qi.sound_speed)
                 return inside;
-            const Real roundoff = pressure_outlet_roundoff(inside.velocity, static_cast<Real>(qi.sound_speed));
+            const Real roundoff = outlet_normal_roundoff(inside.velocity, static_cast<Real>(qi.sound_speed));
             if (un < -roundoff)
                 face = backflow(specified, c, inside, model, errors);
             else {
@@ -169,17 +171,25 @@ KOKKOS_INLINE_FUNCTION auto evaluate_open(SupersonicInlet<Real> specified, const
     return face;
 }
 
-/// @brief Extrapolates the interior state and checks that all normal characteristics travel outward.
+/// @brief Extrapolates the interior state after checking the normal speed against the outlet policy.
 template<class Real, class Model, class Correction, class Errors>
 KOKKOS_INLINE_FUNCTION auto
-evaluate_open(SupersonicOutlet, const FaceContext<Real>& c, flow::Primitive<Real, Model::thermal> inside,
+evaluate_open(SupersonicOutlet outlet, const FaceContext<Real>& c, flow::Primitive<Real, Model::thermal> inside,
               const Model& model, const Correction&, [[maybe_unused]] const Errors& errors) {
     if constexpr (Model::compressible) {
-        if (!(inside.velocity.dot(normal(c)) >= model.thermodynamic(inside).sound_speed))
+        const Real un = inside.velocity.dot(normal(c));
+        const auto sound_speed = model.thermodynamic(inside).sound_speed;
+        if (outlet.allow_subsonic) {
+            const Real roundoff = outlet_normal_roundoff(inside.velocity, static_cast<Real>(sound_speed));
+            if (!(un >= -roundoff))
+                errors.fail(Error::Characteristics, "Physical boundary: extrapolating outlet has reverse flow");
+        } else if (!(un >= sound_speed)) {
             errors.fail(Error::Characteristics,
                         "Physical boundary: supersonic outlet has an incoming characteristic");
-    } else
+        }
+    } else {
         errors.fail(Error::Unsupported, "Physical boundary: supersonic outlet requires compressible flow");
+    }
     return inside;
 }
 

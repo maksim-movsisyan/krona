@@ -60,8 +60,10 @@ struct SupersonicInlet {
     Vector<Real> direction{}; ///< Inward flow direction used with a prescribed Mach number.
 };
 
-/// @brief Extrapolates the interior state when all normal characteristics travel out of the domain.
-struct SupersonicOutlet {};
+/// @brief Extrapolates the interior state at a compressible outlet.
+struct SupersonicOutlet {
+    bool allow_subsonic = false; ///< Also extrapolates at subsonic outflow, including stagnation.
+};
 
 /// @brief Ambient state for a compressible characteristic far-field boundary.
 template<class Real = ComputeReal>

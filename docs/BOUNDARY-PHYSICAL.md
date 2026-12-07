@@ -131,7 +131,7 @@ Let `n` be the outward unit normal, `h = (x_f - x_P)·n > 0`, and `delta` a supp
 | `TotalConditionsInlet<Real>{p0, T0, direction, allow_choking}` | Compressible characteristic inlet with positive total pressure/temperature and an inward direction. |
 | `PressureOutlet<Real>{pressure, backflow}` | Prescribed-pressure closure; compressible flow requires characteristics. Reverse flow uses explicit backflow data. |
 | `SupersonicInlet<Real>{pressure, temperature, velocity, mach, direction}` | Compressible prescribed state. `mach == 0` uses velocity; positive Mach uses `mach * sound_speed * direction`. Resulting normal inflow must be strictly supersonic. |
-| `SupersonicOutlet` | Compressible extrapolation; requires outward normal speed at least equal to sound speed. |
+| `SupersonicOutlet{allow_subsonic}` | Compressible outlet that copies the interior state. With the default `false`, the outward normal speed must be at least the sound speed. |
 | `FarField<Real>{pressure, temperature, velocity, mach, direction}` | Ambient static state for a compressible external boundary. Supply Cartesian velocity or positive Mach and direction. The ambient direction can be tangent to the boundary. |
 
 Wall velocity is a physical velocity, not a normalized direction. Constant inlet/backflow directions are normalized when assigned to a manager; profile directions are normalized after sampling. Numeric conditions evaluated directly outside a manager require caller-normalized directions. All direction vectors must be finite and nonzero where required.
@@ -141,6 +141,11 @@ For no-slip walls, face pressure extrapolates with its correction. Wall thermal 
 ### Characteristic inlet/outlet and backflow
 
 `PerfectGasCharacteristics` is a calorically perfect-gas, local normal closure. It preserves normal compatibility `u_n + 2*a/(gamma - 1)`, not a multidimensional nonreflecting condition. A different EOS needs its own compatible policy.
+
+With `SupersonicOutlet{true}`, the physical face value and the inviscid exterior state are copied
+from their respective interior inputs at subsonic or supersonic outflow. The condition treats
+normal speeds within roundoff of zero as stagnation and reports a characteristic error for
+reverse flow beyond that tolerance.
 
 The total inlet combines compatibility with reservoir entropy and total enthalpy. Supersonic interior inflow and incompatible reservoir data are rejected. `allow_choking` permits the sonic fallback when the requested compatibility has no solution on the subsonic inlet branch; it defaults to false.
 
@@ -412,7 +417,13 @@ type = "SYMMETRY"
 
 For numeric conditions, construct `Manager(layout, model, config)` or call `configure(config)`, then `finalize()`. Supported type names match the condition table: `SYMMETRY`, `SLIP_WALL`, `ADIABATIC_WALL`, `ISOTHERMAL_WALL`, `HEAT_FLUX_WALL`, `VELOCITY_INLET`, `TOTAL_CONDITIONS_INLET`, `PRESSURE_OUTLET`, `SUPERSONIC_INLET`, `SUPERSONIC_OUTLET`, `FAR_FIELD`.
 
-Canonical parameters are `pressure`, `temperature`, `velocity`, `flux`, `total_pressure`, `total_temperature`, `mach`, `direction`, `allow_choking`. The supersonic inlet and far field accept velocity **or** positive Mach with direction. Use an explicit zero velocity for a quiescent ambient state. A pressure outlet's nested `backflow` table uses type `REJECT`, `TOTAL_CONDITIONS_INLET`, or `DIRECTION_TEMPERATURE` and the corresponding parameters above.
+Canonical parameters are `pressure`, `temperature`, `velocity`, `flux`, `total_pressure`,
+`total_temperature`, `mach`, `direction`, `allow_choking` and `allow_subsonic`. Set
+`allow_subsonic = true` on a `SUPERSONIC_OUTLET` patch to enable subsonic extrapolation.
+The supersonic inlet and far field accept velocity **or** positive Mach with direction.
+Use an explicit zero velocity for a quiescent ambient state. A pressure outlet's nested
+`backflow` table uses type `REJECT`, `TOTAL_CONDITIONS_INLET`, or `DIRECTION_TEMPERATURE`
+and the corresponding parameters above.
 
 Legacy aliases remain accepted: `WALL_ADIABATIC`, `WALL_ISOTHERMAL`, `OUTLET_BACK_PRESSURE`, `INLET_TOTAL_TP`, `INLET_SUPERSONIC`, `OUTLET_SUPERSONIC`; parameter aliases `T_wall`, `p_back`, `p`, `T`, `p0`, `T0`, `M` retain their original condition-specific meanings. Do not supply a parameter and its alias together.
 
@@ -420,7 +431,7 @@ Unknown condition keys and types are rejected. Import metadata (`family`, `sourc
 
 ### Tabulated parameters
 
-Each numeric scalar parameter and each component of `velocity` or `direction` accepts a number or a CSV path. The same rule applies to nested backflow parameters. `allow_choking` remains a boolean. When using Mach and direction, every sampled Mach number must be positive.
+Each numeric scalar parameter and each component of `velocity` or `direction` accepts a number or a CSV path. The same rule applies to nested backflow parameters. `allow_choking` and `allow_subsonic` are TOML booleans. When using Mach and direction, every sampled Mach number must be positive.
 
 ```toml
 [[boundary_condition]]
