@@ -125,7 +125,15 @@ $$
 
 Only the geometry enters the least-squares matrix. The host builder uses QR to compute weights that map value differences to derivatives. It stores nine double-precision weights per stencil sample, shared by all fields. At each field update the kernel multiplies those weights by the current differences to compute the gradient and Hessian of each variable. Suppose we know the exact cell averages of a quadratic field. If the stencil gives us enough information to determine all nine derivatives, the reconstructed value at any point matches the original field value up to rounding.
 
-On a complete single-rank mesh, use `build_mesh_quadratic_stencil`. The host mesh already contains the centroids. Request its second moments and face-neighbour connectivity, then upload the weights and expose the moments to the execution space.
+### Build the stencil
+
+Call `build_mesh_quadratic_stencil` on each rank with its `MeshPart`, `CellCellsByFace` and `CellSecondMoments`. The mesh and geometry cache provide centroids and moments for owned and ghost cells. The builder produces weights for the owned cells.
+
+With the standard `CellCellsByFace`, the search continues through owned neighbours and stops at ghosts. Ghost cells reached this way still contribute to the fit. At physical boundaries the stencil uses nearby cells inside the domain.
+
+The builder tries up to `max_rings` (three by default). If the available samples do not determine all nine derivatives, it tries a linear fit, then falls back to the cell average. Check `stencil.degree[i]` for the result. Near a rank boundary, the available samples and the degree can depend on the partition. If the base and all sample centroids lie in one plane, the 3D gradient fit also loses rank.
+
+Use `QuadraticPlan` and `AuxGeometryStorage` to make the weights and moments available to the kernels. Rebuild the weights after changing the mesh geometry or local numbering. See [mesh auxiliary geometry](MESH-HOST.md#5-auxiliary-geometry).
 
 ```cpp
 #include <krona/numerics/reconstruction/quadratic.hpp>
@@ -138,17 +146,20 @@ const auto moments = mesh::host::build_aux_geometry(host, mesh::AuxGeomType::Cel
 const auto stencil = rec::build_mesh_quadratic_stencil(host, neighbours, moments);
 const rec::QuadraticPlan plan(stencil, exec);
 const mesh::device::AuxGeometryStorage moment_storage(moments, exec);
-const rec::QuadraticCoefficients<Exec, decltype(values)::components> coefficients(exec, plan.owned_cells());
+const auto cells = static_cast<std::size_t>(host.n_cells);
+const rec::QuadraticCoefficients<Exec, decltype(values)::components> coefficients(exec, cells);
 const auto quadratic = coefficients.formula(moment_storage.view().cell_second_moments);
-
-// Each time the averages change, before evaluating the trace.
-rec::compute_quadratic_coefficients_async(exec, plan, values, coefficients);
-// Use quadratic with PointSides, or pass a PointSide directly to evaluate_side.
 ```
 
-The builder adds complete rings of face neighbours until the nine columns have full rank, up to `max_rings` (three by default). A boundary cell uses real cells on the available side. If the fit fails, the builder tries three gradient coefficients, then falls back to the cell average. Check `stencil.degree[i]` for the result. If the base and all sample centroids lie in one plane, even the 3D gradient fit loses rank and that cell falls back to a constant.
+For a custom graph, call `build_quadratic_stencil` with the geometry, neighbour rows and owned-cell count. The rows cover a prefix of the geometry that starts with all owned cells. Include rows for any imported cells the search should continue through. Every sample index must refer to an entry in both the geometry and the value pack.
 
-For MPI, use `build_quadratic_stencil` with local and imported centroids, moments and the face adjacency needed to walk the requested rings. The application supplies the extra connectivity and exchanges the sampled averages. Use the same indices for the geometry and values. The fit writes owned rows. To evaluate a quadratic based in a ghost cell, also provide its fitted derivatives and moments, usually by publishing the owner's coefficients into ghost-capable arrays. Bind those arrays as providers in `Quadratic{gradients, hessians, moments}`. Rebuild weights after geometry or numbering changes. See [mesh auxiliary geometry](MESH-HOST.md#5-auxiliary-geometry).
+### Update the derivatives and evaluate traces
+
+1. Exchange the current cell averages so every ghost sample used by the fit has its owner's value.
+2. Call `rec::compute_quadratic_coefficients_async(exec, plan, values, coefficients)`. It writes the derivatives for the owned cells. The extra space is for the derivatives received from other ranks.
+3. Exchange the three gradient and six Hessian components per variable into the ghost slots. Each rank keeps its own weights. Once the derivatives are ready, use the formula with `PointSides` or evaluate it directly with a `PointSide`.
+
+`halo::Exchange` takes scalar fields or component packs. Pack the owned derivatives into scalar components before the exchange, then unpack the received components into the ghost slots of `QuadraticCoefficients`. Use the same local cell order for values, moments and derivatives. The [quadratic MPI test](../tests/numerics/reconstruction/quadratic/test_mpi.cpp) shows both exchanges on a mesh with the standard one-layer halo. See [halo exchange](HALO.md).
 
 ## 5. Prepare QUICK weights
 

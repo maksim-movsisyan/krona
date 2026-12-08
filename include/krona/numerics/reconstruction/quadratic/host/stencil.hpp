@@ -20,9 +20,10 @@ struct CellVolumeMoments {
     SymmetricTensor<double> second{};
 };
 
-/// @brief Readable CSR of face neighbours, with one row per supplied cell.
-/// @details An empty row has equal adjacent offsets. Physical boundary faces have no entry.
-/// An expanded distributed stencil must include the adjacency needed to walk its imported cells.
+/// @brief Face-neighbour rows for a prefix of the supplied cell indices.
+/// @details The prefix covers all owned cells and may include imported cells.
+/// Cells beyond the prefix can be samples. The search stops at those cells.
+/// Physical boundary faces have no entry.
 struct CellAdjacency {
     std::span<const std::size_t> offsets;
     std::span<const LocalIndex> neighbours;
@@ -30,8 +31,8 @@ struct CellAdjacency {
 
 /// @brief Limits the geometry search and controls the numerical rank test.
 struct QuadraticStencilOptions {
-    std::size_t max_rings = 3;             ///< Maximum number of complete face-neighbour layers to try.
-    double relative_rank_tolerance = 1e-10; ///< QR pivot threshold after rescaling the local coordinates.
+    std::size_t max_rings = 3;               ///< Maximum number of complete face-neighbour layers to try.
+    double relative_rank_tolerance = 1e-10;  ///< QR pivot threshold after rescaling the local coordinates.
 };
 
 namespace detail {
@@ -92,14 +93,14 @@ inline void stencil_weights(const Cells& geometry, const CellVolumeMoments& base
 
 } // namespace detail
 
-/// @brief Builds conservative polynomial fits for the first owned entries of the supplied geometry.
+/// @brief Builds least-squares weights for a mean-preserving polynomial in each owned cell.
 /// @param geometry Indexed cell geometry with size() and operator[] yielding CellVolumeMoments
 /// in the same order as the input values.
-/// @param adjacency Face-neighbour rows for all supplied cells. The geometry of imported cells may
-/// be supplied here with the rest of the stencil; the caller is responsible for its availability.
+/// @param adjacency Face-neighbour rows covering the owned prefix and any imported cells to traverse.
+/// Every neighbour index refers to a cell in geometry.
 /// @param owned Number of leading cells for which to prepare coefficients.
 /// @param options Maximum face-neighbour rings and relative QR rank tolerance.
-/// @details Tries successive complete rings until a quadratic fit has full rank. If the search
+/// @details Tries successive rings in the supplied graph until a quadratic fit has full rank. If the search
 /// is exhausted, tries a linear fit and finally uses the base average. Boundary cells can use
 /// one-sided sets of real cells. All returned order decisions are available in degree.
 template <class Cells>
@@ -113,8 +114,11 @@ template <class Cells>
     mpi::require(std::isfinite(options.relative_rank_tolerance) &&
                  options.relative_rank_tolerance > 0 && options.relative_rank_tolerance < 1,
                  "Polynomial stencil: invalid QR tolerance");
+    mpi::require(!adjacency.offsets.empty(), "Polynomial stencil: missing adjacency offsets");
+    const auto row_count = adjacency.offsets.size() - 1;
+    mpi::require(owned <= row_count && row_count <= cells, "Polynomial stencil: invalid adjacency row count");
     mpi::require_csr<decltype(adjacency.offsets), decltype(adjacency.neighbours), true>(
-                     adjacency.offsets, adjacency.neighbours, cells, "Polynomial stencil: invalid adjacency CSR");
+                     adjacency.offsets, adjacency.neighbours, row_count, "Polynomial stencil: invalid adjacency CSR");
     for (const auto sample : adjacency.neighbours)
         mpi::require(static_cast<std::size_t>(sample) < cells, "Polynomial stencil: invalid adjacent cell index");
     for (std::size_t i = 0; i < cells; ++i) {
@@ -144,9 +148,13 @@ template <class Cells>
             const auto end = queue.size();
             for (; start < end; ++start) {
                 const auto source = static_cast<std::size_t>(queue[start]);
+                
+                // Keep samples without neighbour rows in the fit and end the search there.
+                if (source >= row_count) continue;
+
                 for (std::size_t j = adjacency.offsets[source]; j < adjacency.offsets[source + 1]; ++j) {
                     const auto neighbour = adjacency.neighbours[j];
-                    const auto local = static_cast<std::size_t>(neighbour);
+                    const std::size_t local = static_cast<std::size_t>(neighbour);
                     if (visited[local] != cell) {
                         visited[local] = cell;
                         queue.push_back(neighbour);

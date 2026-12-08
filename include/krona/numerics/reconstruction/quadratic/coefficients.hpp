@@ -7,7 +7,7 @@
 
 namespace krona::numerics::reconstruction {
 
-/// @brief Cell/component access to fitted derivatives.
+/// @brief Accesses stored gradients or Hessians by cell and variable.
 /// @tparam Value A Cartesian gradient or a symmetric Hessian.
 /// @tparam Components Number of reconstructed variables in field order.
 template <class Value, std::size_t Components, class Space>

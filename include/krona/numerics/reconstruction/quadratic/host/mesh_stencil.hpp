@@ -24,28 +24,28 @@ struct MeshPolynomialGeometry {
 
 } // namespace detail
 
-/// @brief Builds fits on a complete single-rank mesh from its CellCellsByFace adjacency.
-/// @param mesh Mesh with volume centroids in local cell order.
+/// @brief Builds fits for the owned cells of a mesh partition using its CellCellsByFace adjacency.
+/// @param mesh Mesh with volume centroids for owned and ghost cells in local order.
 /// @param adjacency Face-neighbour connectivity for the same mesh snapshot.
 /// @param auxiliary Geometry with CellSecondMoments for the same mesh snapshot.
 /// @param options Limits the stencil search and sets the rank tolerance.
-/// @details Physical faces leave the search one-sided. Distributed callers can use
-/// build_quadratic_stencil with expanded adjacency and geometry in one local index space.
+/// @details Ghost cells can supply samples. The search expands through cells with neighbour rows.
 [[nodiscard]] inline QuadraticStencil build_mesh_quadratic_stencil(
     const mesh::host::MeshPart& mesh, const mesh::host::MeshAuxConnectivity& adjacency,
     const mesh::host::MeshAuxGeometry& auxiliary, QuadraticStencilOptions options = {}) {
-    mpi::require(mesh.nprocs == 1 && mesh.n_own >= 0 && mesh.n_own == mesh.n_cells,
-                 "Polynomial mesh stencil: use a complete single-rank mesh or supply expanded adjacency");
+    mpi::require(mesh.n_own >= 0 && mesh.n_cells >= mesh.n_own,
+                 "Polynomial mesh stencil: invalid cell counts");
     mpi::require(adjacency.has_cell_cells_face() && adjacency.n_cells_own == mesh.n_own &&
                      adjacency.n_faces == mesh.n_faces,
                  "Polynomial mesh stencil: missing or mismatched CellCellsByFace");
-    const auto cells = static_cast<std::size_t>(mesh.n_own);
+    const auto cells = static_cast<std::size_t>(mesh.n_cells);
     mpi::require(auxiliary.has_cell_second_moments() && auxiliary.n_cells == mesh.n_cells &&
                      auxiliary.cell_second_moments.size() == cells && mesh.cell_centroid_x.size() == cells &&
                      mesh.cell_centroid_y.size() == cells && mesh.cell_centroid_z.size() == cells,
                  "Polynomial mesh stencil: missing or mismatched cell geometry");
     return build_quadratic_stencil(detail::MeshPolynomialGeometry{mesh, auxiliary},
-                                   {adjacency.cell_cells_face_offsets, adjacency.cell_cells_face}, cells, options);
+                                   {adjacency.cell_cells_face_offsets, adjacency.cell_cells_face},
+                                   static_cast<std::size_t>(mesh.n_own), options);
 }
 
 } // namespace krona::numerics::reconstruction
