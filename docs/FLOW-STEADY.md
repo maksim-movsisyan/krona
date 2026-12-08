@@ -56,6 +56,8 @@ Set `reconstruction` in `[flow.numerics]`.
 
 For MUSCL and TVD, `skew_correction` defaults to `true`, which corrects the line-based reconstruction to the face centroid. All higher-order choices use a linear interior trace at physical faces. Set `limiter = "barth_jespersen"` to limit reconstruction increments component by component. The default `limiter = "none"` leaves cell limiting off. TVD still uses its slope-ratio limiter.
 
+For the formulas and the order of field preparation in C++, see [reconstruction](NUMERICS-RECONSTRUCTION.md#1-formulas-and-their-inputs) and the [Euler example](TRANSPORT-EULER.md#3-configure-higher-order-reconstruction).
+
 ### Cell gradients
 
 Viscous runs and higher-order reconstruction both need gradients. Configure them in `[flow.numerics.gradient]`.

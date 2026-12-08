@@ -43,7 +43,7 @@ For a rate per unit volume, divide the integrated residual by $V_K$. The default
 | Custom flux callable | Implements `flux(context)` for both inner and boundary contexts. |
 | `FixedValueInflow` | Default: samples the provider in a scalar `FixedValue`. |
 | `NoReconstruction` | Default: first-order donor-cell values. |
-| `Reconstruction` / `make_reconstruction` | Adapts one component of reconstruction data to convection. |
+| `Reconstruction` / `make_reconstruction` | Binds face traces and a value pack, then selects the transported component. |
 | `AssemblyStatus<Exec>` | Collects device diagnostics for one additive assembly batch. |
 
 The `krona::transport_scalar_convection` target needs mesh-device, scalar-boundary, reconstruction, fields and MPI support; it does not depend on Trilinos. The `assembly.hpp` helper accepts caller-supplied matrix, vector and assembly plan objects. Link `krona::linalg` explicitly when using KRONA matrices or solving the assembled system. Convection and diffusion keep separate plans: convection does not need diffusion distances or interpolation metrics.
@@ -266,31 +266,40 @@ The callable must be device-copyable and compile for every condition alternative
 Compute inputs and publish all sampled ghosts before submitting convection. In this example `dq` stores the three Cartesian derivatives for every real cell.
 
 ```cpp
+#include <krona/fields/field_storage.hpp>
+#include <krona/numerics/reconstruction/mesh.hpp>
 #include <krona/numerics/reconstruction/reconstruction.hpp>
-#include <krona/numerics/reconstruction/stencil_data.hpp>
 
-const rec::StencilData<Space, Real> stencil(plan.mesh_view(), plan.connectivity_view());
+const rec::StencilData stencil(plan.mesh_view());
 const auto slopes = rec::gradient_pack(dq.view());
-const auto profiles = rec::face_profiles(stencil, fields::pack(q), rec::Linear{slopes});
-const auto reconstruction = cv::make_reconstruction(profiles);
+const auto linear = rec::Trace{rec::PointSides{}, rec::Linear{slopes}};
+const auto traces = rec::FaceTraces{linear, linear, stencil};
+const auto reconstruction = cv::make_reconstruction(traces, fields::pack(q));
 
 status.begin_async();
 convection.add_residual_async(q, residual, boundary, status, flux, reconstruction);
 (void)status.check();
 ```
 
-Use `make_reconstruction(profiles, component)` to select one variable from a pack. The profile returns a correction to the transported scalar's base value, so the selected reconstruction component must refer to that same scalar.
+Use `make_reconstruction(traces, values, component)` to select one variable from a pack. The selected component must match `q` because convection adds its reconstruction increment to the upwind value of `q`.
 
-For TVD or MUSCL, pass a one-sided profile explicitly for the interior trace at outflow. If limiting the full increment, prepare the factors from that same pair. Limiter bounds use the supplied neighbouring and physical-face samples.
+For TVD or MUSCL, use `LineSides` on inner faces and a one-sided linear trace at outflow. To limit the full increment, prepare factors from both formulas. For this example, size `q` with `boundary.required_field_size()` and fill the physical-face slots before preparing factors. They contribute to the bounds along with the neighbouring cells.
 
 ```cpp
-const auto raw = rec::face_profiles(stencil, extended_values, rec::Tvd{slopes}, rec::Linear{slopes});
-rec::compute_limiters_async<Real>(exec, raw, factors);
-// Publish factors to MPI ghosts along with the slopes before reconstructing.
-const auto reconstruction = cv::make_reconstruction(rec::limited(raw, factors));
+fields::FieldStorage<Real, 1, Exec> theta(
+    "limiter", static_cast<std::size_t>(m.sizes.n_cells), fields::FieldLocation::Cell, exec);
+const auto factors = fields::pack(theta.view());
+const auto values = fields::pack(q);
+const auto cell_stencil = rec::MeshCellStencil(plan.mesh_view(), plan.connectivity_view());
+const auto raw = rec::FaceTraces{
+    rec::Trace{rec::LineSides{}, rec::Tvd{slopes}}, linear, stencil};
+
+rec::compute_limiters_async<Real>(exec, values, cell_stencil, rec::FaceChecks{raw}, factors);
+// Exchange theta and the slopes before evaluating ghost traces.
+const auto limited_tvd = cv::make_reconstruction(rec::limited(raw, factors), values);
 ```
 
-For QUICK, pass a stencil supplying explicit `face(f)` and `boundary_side(f)` methods to `face_profiles`. Its declared `required_input_size()` covers the largest value index used on this rank. Keep all sampled data current and disjoint from written storage. Choose the concrete formula on the host for each launch. See [Reconstruction](NUMERICS-RECONSTRUCTION.md) for the custom stencil contract.
+Pass `limited_tvd` in place of `reconstruction` in the residual call above. For QUICK, bind `Quick{}` to a provider of prepared three-point stencils, and give that provider a value extent covering every index it can read. See [QUICK weights](NUMERICS-RECONSTRUCTION.md#5-prepare-quick-weights) and [custom stencils](NUMERICS-RECONSTRUCTION.md#6-supply-your-own-stencils).
 
 ## 9. Reuse a fixed upwind matrix
 

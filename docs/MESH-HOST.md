@@ -167,12 +167,15 @@ Face metrics require grouped faces and complete, synchronized base geometry. Let
 | `FaceAreaOverNormalDistance` | `face_area_over_normal_dist` | `A / h`. |
 | `FaceInterpolationWeights` | `face_interp_weight` | Owner weight `w` in `phi_f = w*phi_P + (1-w)*phi_N`, using normal-projected distances. Boundary weight is zero; the other value is at the face. |
 | `FaceNonOrthogonalityVector` | `face_non_ortho_x/y/z` | Over-relaxed correction `T = A * (n - dot(n,n)/h * d)`. |
+| `CellSecondMoments` | `cell_second_moments` | Volume average of `r*r^T` about the stored centroid, in `xx, yy, zz, xy, xz, yz` order. One tensor per owned or ghost cell. |
 | `WallDistance` | `cell_wall_dist` | Approximate graph distance for owned and ghost cells; computed by a separate collective call below. |
-| `AllFaces` / `All` / `None` | — | All eight face groups / face groups plus wall-distance flag / no groups. |
+| `AllFaces` / `All` / `None` | — | All eight face groups / face groups plus both cell groups / no groups. |
 
-`build_aux_geometry(mesh, mask)` and `cache.add_geometry(mesh, mask)` compute only missing **face** groups, in one pass. They allocate only requested outputs; requesting an inverse does not also store its direct distance. `WallDistance`, even within `All`, is not computed or marked ready by these functions.
+`build_aux_geometry(mesh, mask)` and `cache.add_geometry(mesh, mask)` compute the missing requested face metrics in one pass. They also compute `CellSecondMoments` when requested. Requesting an inverse allocates only the inverse array. Compute wall distance with the separate collective call below.
 
 Requested distances must be finite and positive; normal-based metrics require `h > 0`. Interpolation additionally requires interior cell centres on opposite sides of the face plane. Invalid geometry aborts instead of producing coefficients with an undefined stencil.
+
+To build `CellSecondMoments`, supply cell types, cell-to-node connectivity, node coordinates and current volume centroids for all local cells, including ghosts. The host integrates `r*r^T` over each cell and divides by its volume. Requesting moments alone works before face grouping. The resulting tensors are the geometry inputs to [quadratic reconstruction](NUMERICS-RECONSTRUCTION.md#4-fit-a-quadratic).
 
 ### Add wall distance
 

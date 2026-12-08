@@ -101,13 +101,15 @@ every = 10
 | `numerics.reconstruction` | `method` | `upwind` (default), `linear` (second-order upwind), `muscl_kappa`, or `tvd`. |
 | `numerics.reconstruction` | `kappa` | `1/3` by default. A number in `[-1, 1]` for `muscl_kappa`. |
 | `numerics.reconstruction` | `tvd_limiter` | `van_leer` (default), `minmod`, `superbee`, `monotonized_central`, `van_albada`, or `koren`. Applies to `tvd`. |
-| `numerics.reconstruction` | `skew_correction` | `true`. Adds a transverse Taylor term for MUSCL/TVD. The linear scheme uses the full cell-to-face displacement. |
+| `numerics.reconstruction` | `skew_correction` | `true`. Moves the MUSCL/TVD line estimate to the face centroid using the base cell gradient. TVD scales this term by the slope limiter, capped at one, when the jump is nonzero. |
 | `numerics.reconstruction` | `cell_limiter` | `none` (default), `barth_jespersen`, or `venkatakrishnan`. Applies a cell factor to the high-order convective increment. |
 | `numerics.reconstruction` | `regularization` | `0.0`. Nonnegative Venkatakrishnan epsilon in units of the scalar. |
 | `numerics.diffusion` | `nonorthogonal_correction` | `false`. Adds an explicit correction based on face gradients. Requires diffusion. |
 | `numerics.diffusion` | `require_orthogonal`, `orthogonality_tolerance` | Orthogonality is required by default when the correction is disabled. The tolerance defaults to `1e-6` and must lie in `[0, 1)`. |
 
-Gradient preparation runs when high-order convection or corrected diffusion needs it. Both require a gradient method other than `none`. The default least-squares method needs a nondegenerate 3D stencil. MUSCL and TVD use a one-sided linear trace at outflow with the selected cell factor. QUICK and quadratic reconstruction are library schemes that require extra inputs. QUICK needs an explicit upstream and outflow stencil. Quadratic reconstruction needs Hessians and cell moments.
+High-order convection and corrected diffusion both require a gradient method other than `none`. The default least-squares method needs a nondegenerate 3D stencil. MUSCL and TVD use a one-sided linear trace at outflow with the selected cell factor.
+
+For direct C++ assembly, see the [convection reconstruction example](TRANSPORT-SCALAR-CONVECTION.md#8-reconstruction). QUICK and quadratic are library schemes. Use [prepared QUICK weights](NUMERICS-RECONSTRUCTION.md#5-prepare-quick-weights) or [quadratic derivatives and moments](NUMERICS-RECONSTRUCTION.md#4-fit-a-quadratic) when binding your own traces.
 
 ### Linear solver and outer iterations
 

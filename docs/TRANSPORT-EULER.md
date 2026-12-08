@@ -51,8 +51,8 @@ Accessed base primitives must have finite positive `p,T`, finite velocity and an
 Assume active MPI/Kokkos, a prepared `mesh::host::MeshPart host`, and matching `comm` and `exec`. The example assigns an inlet with outward normal in the negative x direction to patch `0`, a pressure outlet to patch `1`, and slip walls to patch `2`. Use the actual assignments for your mesh.
 
 ```cpp
+#include <krona/numerics/reconstruction/mesh.hpp>
 #include <krona/numerics/reconstruction/reconstruction.hpp>
-#include <krona/numerics/reconstruction/stencil_data.hpp>
 #include <krona/transport/euler/operator.hpp>
 #include <krona/boundary/physical/manager.hpp>
 #include <krona/thermodynamics/ideal_gas.hpp>
@@ -106,8 +106,9 @@ Kokkos::deep_copy(exec, q.view().component(4), StorageReal{300});
 halo::Exchange<StorageReal, Exec> primitive_halo(m, mesh.halo_plan(), comm, 81, exec);
 primitive_halo.add_field(q.view());
 primitive_halo.prepare();
-const rec::StencilData<Space, Real> stencil(m, conn.view());
-const auto first_order = eu::Reconstruction{rec::face_profiles(stencil, values, rec::FirstOrder{})};
+const rec::StencilData stencil(m);
+const auto constant = rec::Trace{rec::CellSides{}, rec::FirstOrder{}};
+const auto first_order = eu::Reconstruction{rec::FaceTraces{constant, constant, stencil}, values};
 const eu::EulerOperator euler{plan, eu::Thermodynamics{gas}, ri::Hllc<>{}};
 eu::AssemblyStatus<Exec> status(exec);
 
@@ -142,9 +143,11 @@ ph::Status<Exec> boundary_status(exec);
 const auto physical = ph::primitive_components(q.view().component(0),
     q.view().component(1), q.view().component(2), q.view().component(3), q.view().component(4));
 const auto gradients = rec::gradient_pack(g.view()); // Component 3*c+axis.
-const auto unlimited = rec::face_profiles(stencil, values, rec::Linear{gradients});
+const auto cell_stencil = rec::MeshCellStencil(m, conn.view());
+const auto linear = rec::Trace{rec::PointSides{}, rec::Linear{gradients}};
+const auto unlimited = rec::FaceTraces{linear, linear, stencil};
 const auto factors = fields::pack(theta.view());
-const auto high_order = eu::Reconstruction{rec::limited(unlimited, factors)};
+const auto high_order = eu::Reconstruction{rec::limited(unlimited, factors), values};
 
 halo::Exchange<StorageReal, Exec> reconstruction_halo(m, mesh.halo_plan(), comm, 82, exec);
 reconstruction_halo.add_field(g.view());
@@ -157,7 +160,9 @@ boundary_status.begin_async();
 boundary.apply_async(physical, boundary_status, krona::boundary::scalar::NoFluxLaw{}, ph::Corrections<>{}, time);
 boundary_status.check();
 gradient.apply_async(q.view(), g.view()); // Computes 15 owned derivative components.
-rec::compute_limiters_async<Real>(exec, unlimited, factors, rec::BarthJespersen{}, rec::SharedMinimum{});
+rec::compute_limiters_async<Real>(
+    exec, values, cell_stencil, rec::FaceChecks{unlimited}, factors,
+    rec::BarthJespersen{}, rec::SharedMinimum{});
 reconstruction_halo.exchange(); // Gradients and factors for real MPI ghosts.
 
 r.fill_async(exec, AccumulationReal{0});
@@ -168,18 +173,21 @@ const auto high_order_report = status.check();
 
 The physical manager and Euler pack borrow the same primitive arrays. For separate fields, `ph::primitive_views(p.view(), velocity.view(), T.view())` creates the manager's named bindings. The gradient input and output use the same storage scalar in this example. The default least-squares method needs a nondegenerate 3D stencil. A different gradient method may require auxiliary metrics from `numerics::gradient::requirements()`.
 
-For independent factors, allocate `theta` with five components and select `rec::Componentwise{}` instead. The descriptor created by `rec::limited(profiles, factors)` reads the provided factors. Prepare them with the unlimited profiles or fill them with ones to use those profiles at full strength.
+For independent factors, allocate `theta` with five components and select `rec::Componentwise{}`. Prepare factors with `FaceChecks` on the unlimited traces. `rec::limited(unlimited, factors)` reads those factors when Euler evaluates the traces.
 
-Choose the interior and physical-face formulas when binding the profile. For example, use TVD between cells and a one-sided linear trace at each physical face.
+To use TVD between cells and a one-sided linear trace at physical faces, replace the linear reconstruction above with the following. Run it after the primitive halo exchange, boundary preparation and gradient calculation.
 
 ```cpp
-const auto raw_tvd = rec::face_profiles(stencil, values, rec::Tvd{gradients}, rec::Linear{gradients});
-rec::compute_limiters_async<Real>(exec, raw_tvd, factors, rec::BarthJespersen{}, rec::SharedMinimum{});
-// Exchange factors and derivatives before evaluating remote traces.
-const auto tvd = eu::Reconstruction{rec::limited(raw_tvd, factors)};
+const auto raw_tvd = rec::FaceTraces{
+    rec::Trace{rec::LineSides{}, rec::Tvd{gradients}}, linear, stencil};
+rec::compute_limiters_async<Real>(
+    exec, values, cell_stencil, rec::FaceChecks{raw_tvd}, factors,
+    rec::BarthJespersen{}, rec::SharedMinimum{});
+reconstruction_halo.exchange();
+const auto tvd = eu::Reconstruction{rec::limited(raw_tvd, factors), values};
 ```
 
-Keep the sampled fields, stencil, and prescribed boundary inputs current for the launch. The chosen formulas supply the interior traces. The closure below derives the exterior state. For explicit stencils, formula extension, and preparation contracts, see [Reconstruction](NUMERICS-RECONSTRUCTION.md).
+Pass `tvd` in place of `high_order` to the residual call. The physical-face formula estimates the interior trace. The closure below derives the exterior state. For stencil and limiter inputs, see [Reconstruction](NUMERICS-RECONSTRUCTION.md#3-prepare-and-use-cell-factors).
 
 ## 4. Physical faces and exterior states
 
@@ -238,7 +246,7 @@ euler.add_boundary_residual_async(high_order, output, boundary, status,
 
 `krona::transport::FaceRange` is half-open; default end `-1` selects all inner faces (owned/owned plus owned/ghost). `krona::numerics::reconstruction::CellRange` is a half-open owned-row interval; default end selects `n_own`. It restricts output rows, not which neighbour/stencil values they may read. Output storage must still cover all owned rows. Unselected output/tail entries are untouched. Split ranges must not overlap unless repeated addition is intended. Readiness must cover the **complete selected reconstruction stencil**, including wider samples; an owned/owned face does not automatically guarantee an entirely owned stencil.
 
-Inner-only validation requires primitive storage for all real cells. The default finite-difference boundary Jacobian follows the closure's slot requirements. A custom boundary Jacobian requires extended storage even with `EvaluatedExterior`, so it can use the prepared face argument. The reconstruction can require additional samples for a wider stencil. Gradient, factor, Hessian and moment providers with exposed sizes must cover at least the real cells. Keep custom stencil samples ready and keep all input and output storage disjoint, including strided views.
+Inner-only validation requires primitive storage for all real cells. The default finite-difference boundary Jacobian follows the closure's slot requirements. A custom boundary Jacobian requires extended storage even with `EvaluatedExterior`, so it can use the prepared face argument. The selected trace's stencil extents set any additional sample requirements. For the built-in mesh providers, fields read on the base cell must cover owned and ghost cells for inner traces, and owned cells for physical traces. Keep custom stencil samples ready and keep all input and output storage disjoint, including strided views. See [stencil extents](NUMERICS-RECONSTRUCTION.md#6-supply-your-own-stencils).
 
 ## 7. Compact implicit assembly
 
@@ -295,7 +303,7 @@ With `EvaluatedExterior`, the characteristic outlet/inlet and mirror responses t
 
 The boundary policy is independently replaceable via the final argument of either boundary assembly call. It receives `(context, condition, model, closure, states, state_law, solver)` and returns a `eu::BoundaryJacobian<Real>{block, valid}`. The states include the owner's thermodynamic state, current primitive interior trace and prepared face slot. Return the unit-area derivative by owner conservative density. It is added to the owner diagonal. This also supports a direct analytic boundary-flux derivative.
 
-`krona/numerics/riemann/state_jacobians.hpp` provides `physical_flux_jacobian` for Riemann states. Euler's finite-difference boundary policy uses [`flow::primitive_from_conservative_jacobian`](FLOW.md#state-transformation-jacobians) with a `flow::InternalEnergyState`. The flow Jacobian uses EOS derivatives in density and specific internal energy. `IdealGas` already supplies them. The default boundary policy reads the EOS from `state_law.eos`. State policies without this interface can use a custom boundary derivative. All EOS and boundary domain checks apply to the perturbed states too.
+`krona/numerics/riemann/state_jacobians.hpp` provides `physical_flux_jacobian` for Riemann states. Euler's finite-difference boundary policy uses `flow::primitive_from_conservative_jacobian` with a `flow::InternalEnergyState`. The flow Jacobian uses EOS derivatives in density and specific internal energy. `IdealGas` already supplies them. The default boundary policy reads the EOS from `state_law.eos`. State policies without this interface can use a custom boundary derivative. All EOS and boundary domain checks apply to the perturbed states too. See [state transformation Jacobians](FLOW.md#3-state-transformation-jacobians).
 
 ## 8. Completion, storage and the next stage
 

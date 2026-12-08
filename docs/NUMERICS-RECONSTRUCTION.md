@@ -1,104 +1,182 @@
 # Reconstruction
 
-The reconstruction module evaluates a field at a face point. An inner face has two traces, each based on its own cell. A physical face has one interior trace. The transport operator chooses which trace to use and applies the boundary condition.
+Reconstruction starts from a cell value and adds a correction to estimate the field at a point. At an inner face, the owner and neighbour each give a value at the same point. These are the two face traces. At a physical boundary, reconstruction gives the trace from the adjacent cell. The flux operator uses that trace and the boundary condition.
 
-Include `krona/numerics/reconstruction/reconstruction.hpp` for the built-in formulas, field adapters, and limiter preparation. Include `krona/numerics/reconstruction/stencil_data.hpp` and link `krona::reconstruction_mesh` when using the mesh adapter. For explicit geometry or a custom stencil, link `krona::reconstruction`.
+Include `krona/numerics/reconstruction/reconstruction.hpp` and link `krona::reconstruction` to evaluate a formula with your own stencil. For the mesh adapters, include `krona/numerics/reconstruction/mesh.hpp` and link `krona::reconstruction_mesh`.
 
 ## Contents
 
 - [1. Formulas and their inputs](#1-formulas-and-their-inputs)
 - [2. Evaluate a face](#2-evaluate-a-face)
 - [3. Prepare and use cell factors](#3-prepare-and-use-cell-factors)
-- [4. Quadratic and QUICK](#4-quadratic-and-quick)
+- [4. Fit a quadratic](#4-fit-a-quadratic)
+- [5. Prepare QUICK weights](#5-prepare-quick-weights)
+- [6. Supply your own stencils](#6-supply-your-own-stencils)
 
 ## 1. Formulas and their inputs
 
-Include `schemes.hpp` for all built-in formulas, or a header under `schemes/` for one family. `polynomial.hpp` covers constant, linear, and quadratic profiles. `line.hpp` covers MUSCL and TVD, `quick.hpp` contains QUICK and its weights, and `limited.hpp` applies prepared cell factors.
+Pass cell values in a `fields::pack(...)`. The same formula works with a scalar pack or with several components, such as the five Euler primitives `p, u, v, w, T`. All inputs use the same local cell indices. Gradients, Hessians and per-variable factors also follow the value component order.
 
-Pass cell values in component order. Use `fields::pack(...)` for scalar views, multi-component fields, or a mixture of both. All providers must use the same cell and component ordering.
+| Formula | Correction from the base value | Side descriptor |
+| --- | --- | --- |
+| `FirstOrder{}` | Zero. | `CellSide` |
+| `Linear{gradients}` | Gradient dotted with the displacement to the point. | `PointSide` |
+| `MusclKappa{gradients}` | Blend of the local derivative and the jump to the opposite sample, with an optional skew correction. The default kappa is 1/3. | `LineSide` |
+| `Tvd{gradients}` | Jump scaled by a slope-ratio limiter, with an optional skew correction. Defaults to Van Leer. | `LineSide` |
+| `Quadratic{gradients, hessians, moments}` | Linear and quadratic terms that preserve the base cell average. | `PointSide` |
+| `Quick{}` | Weighted differences from two additional samples. | `ThreePointStencil` |
 
-| Formula | What it uses |
-|---|---|
-| `FirstOrder{}` | The base cell value. |
-| `Linear{gradients}` | Gradient of each component and displacement to the point. |
-| `Quadratic{gradients, hessians, moments}` | The linear part and a quadratic term that preserves the cell average. |
-| `MusclKappa{gradients, kappa}` | Local derivative, opposite sample and line geometry. The default kappa is 1/3. |
-| `Tvd{gradients, tvd::Minmod{}}` | Local derivative and opposite sample, with a ratio limiter on the line increment. Defaults to Van Leer if the limiter is omitted. |
-| `Quick{}` | Three explicit sample indices and weights for each side. |
+Use `gradient_pack(g)` for `3*N` packed derivatives stored as `3*c + axis` for variable `c`. Use `gradients(gx, gy, gz)` when the axes already have separate packs. The adapters borrow the original storage.
 
-`gradient_pack(g)` interprets a field with `3*N` components in the order `3*c + axis`. Use `gradients(gx, gy, gz)` when the three axes already have separate packs. Each axis pack follows the value component order. These adapters borrow the original memory and preserve its strides.
+### Line schemes
 
-TVD and MUSCL can use `NoSkewCorrection{}` or the default `LinearSkewCorrection{}`. The default shifts the line result to the actual face point using the local gradient. TVD limits the line term. A cell limiter can bound the full increment, including the skew correction, at its evaluation points. The familiar uniform one-dimensional MUSCL values of kappa refer to particular choices of sampling. Quadratic exactness on a general 3D mesh requires multidimensional geometry and derivatives.
+For a base cell with gradient $g$, let $d$ point to the opposite sample, $s$ point to the evaluation point, and $t$ be the fraction along $d$ where the line meets the face plane. The default `LinearSkewCorrection` adds $g\cdot(s-td)$ to move from the line to the requested point. `NoSkewCorrection` sets this term to zero. **Both schemes use the gradient of the base cell, not the average with the neighbor(!!!)**
+
+If $J$ is the opposite value minus the base value, MUSCL uses $t[(1-\kappa)g\cdot d+\kappa J]$ along the line. TVD uses $t\psi(r)J$ with $r=2(g\cdot d)/J-1$ by default, and scales the skew term by $\min(1,\psi(r))$. At exactly zero jump, TVD returns the skew correction alone. The slope limiter recovers the usual 1D TVD formula at uniform midpoints. On multidimensional meshes, TVD computes the slope ratio along the line from the base cell to the opposite sample. Use the Barth–Jespersen cell limiter to keep the full reconstructed value, including the skew correction, within the sampled bounds at each checked face point.
 
 ## 2. Evaluate a face
 
-If the caller already knows the point, pass its side geometry and evaluate directly in the consuming kernel.
+If you already know the base cell and the point, evaluate directly inside a kernel. Here `offset` points from the cell's volume centroid to the evaluation point.
 
 ```cpp
 namespace rec = krona::numerics::reconstruction;
 
-const auto linear = rec::Linear{gradients};
-const rec::CellSide<Real> side{cell, 0, offset};
-const auto state = rec::evaluate_side<Real>(linear, side, values);
+// Inside the consuming kernel, with values and gradients already prepared.
+const rec::PointSide side{cell, offset};
+const auto state = rec::evaluate_side<Real>(rec::Linear{gradients}, side, values);
 ```
 
-`offset` points from the volume centroid to the evaluation point. The other sample, span, and fraction are needed by line formulas. Use `face_geometry(owner, neighbour, owner_offset, neighbour_offset, fraction)` to orient both sides consistently. An omitted fraction asks the formula for orthogonal projection onto the centre-to-centre segment. The mesh adapter computes the fraction from the intersection of that segment with the face plane.
+The result contains the reconstructed values in pack order. To get only the additive correction for component `c`, call `evaluate_increment<Real>(formula, side, values, c)`.
 
-For a mesh-based flux, bind the field and the two formulas once and copy the descriptor into the kernel.
+For mesh faces, a `Trace` pairs a formula with the object that builds its side descriptor. `FaceTraces` holds one such pair for inner faces and one for physical faces. Both can share a `StencilData` built from the mesh view. Pass the values when evaluating so the same traces can be used with another compatible pack.
 
 ```cpp
-const rec::StencilData<Space, Real> stencil(mesh_view, cell_faces);
-const auto profiles = rec::face_profiles(stencil, values, rec::Linear{gradients});
+const rec::StencilData data(mesh_view);
+const auto linear = rec::Trace{rec::PointSides{}, rec::Linear{gradients}};
+const auto traces = rec::FaceTraces{linear, linear, data};
+traces.template validate_inner<Exec>(values);
+traces.template validate_boundary<Exec>(values);
 
-// In the consuming kernel.
-const auto traces = profiles.template inner_values<Real>(face);
-const auto inside = profiles.template boundary_values<Real>(physical_face);
+// Inside the consuming kernels, using local face indices.
+const auto pair = traces.template inner_values<Real>(values, rec::FacePoint<>{inner_face});
+const auto inside = traces.template boundary_values<Real>(values, rec::FacePoint<>{boundary_face});
 ```
 
-The left state belongs to the owner and the right state belongs to the neighbour, which may be a ghost on an MPI interface. Scalar transport uses `inner_increment<Real>(face, from_owner, component)` and `boundary_increment<Real>(face, component)` for the correction to its cell-based upwind flux.
+`pair.left` is the owner trace and `pair.right` is the neighbour trace. On an MPI interface the neighbour is a ghost. For one component on a chosen side, use `inner_increment<Real>(values, point, side, c)` with `FaceSide::Owner` or `FaceSide::Neighbour`, or `boundary_increment<Real>(values, point, c)`.
 
-`StencilData` borrows grouped face connectivity, cell centroids, face centroids and normals, and `CellFaces` rows for the owned cells. The caller provides validated mesh geometry. The side formula determines what the adapter loads. A constant profile needs the cell index. A polynomial needs the point offset. A line formula also needs the opposite sample and span. Physical-face sample indices follow owned and ghost cells in a `CellExtnd` field.
+`FacePoint<>{face}` selects the face centroid. Set `offset` to a displacement from that centroid to evaluate elsewhere on the face. For a quadrature point, pass its displacement and set `slot` to its index within the face if your provider stores data for each point. The built-in providers ignore `slot`. `PointSides` converts the displacement to the cell-relative offset used by `Linear` and `Quadratic`.
+
+| Mesh provider | What it builds |
+| --- | --- |
+| `CellSides{}` | The base cell index for first-order reconstruction. |
+| `PointSides{}` | The base cell index and displacement to the point. |
+| `LineSides{}` | The base and opposite sample indices, the displacement to the point, and the oriented line and face fraction. |
+
+`StencilData` borrows grouped `FaceCells`, `CellGeometry` and `FaceGeometry` arrays. `LineSides` intersects the centre-to-centre segment with the plane through the evaluation point and uses complementary fractions for the two sides. For an explicit `LineSide`, omit the fraction to use orthogonal projection onto the span. At a physical face, `LineSides` uses the stored boundary sample at the centroid and fraction 1. Its sample index is `n_cells + face - n_inner_faces`, with `n_cells` including ghosts. Use a `PointSides` boundary trace to extrapolate from the owner using only its value and derivatives.
+
+The scalar convection adapter selects one component and evaluates the upwind correction. The Euler adapter evaluates all five primitive variables. Both use face centroids. See [scalar convection](TRANSPORT-SCALAR-CONVECTION.md#8-reconstruction) and [Euler](TRANSPORT-EULER.md#3-configure-higher-order-reconstruction).
 
 ## 3. Prepare and use cell factors
 
-The limiter first finds the minimum and maximum of the cell value and its bound samples. It then checks the unlimited profile at each evaluation point and takes the smallest admissible factor. `Componentwise` keeps separate factors. `SharedMinimum` uses the strictest factor across variables. Writable output can be a mixed-precision component pack. Provide space for all owned cells even when selecting a smaller `CellRange`.
+For each owned cell and variable, the limiter starts with the cell average and finds the minimum and maximum over that cell and its sample list. It then evaluates the unlimited correction at each check point and keeps the smallest factor. For example, if the cell value is 2, the upper bound is 3, and a face correction would add 2, Barth–Jespersen allows a factor of $1/2$. A stricter face can reduce that factor further. The final factor scales the whole correction on every face of that cell.
 
-When the flux uses a different formula at a physical face, pass both formulas to the same profile object before limiting.
+`MeshCellStencil` uses the owned `CellFaces` rows. For each cell, the limiter takes the minimum and maximum over its own value, the values in its face neighbours, and the stored values on its physical boundary faces. The centroid of that face is a check point on the side belonging to the cell. Supply an extended value pack **with the physical-face slots filled, even when the boundary formula itself only reads the owner cell.**
 
 ```cpp
-const auto raw = rec::face_profiles(
-    stencil, values,
-    rec::Tvd{gradients, rec::tvd::Minmod{}},
-    rec::Linear{gradients});
+const auto cell_stencil = rec::MeshCellStencil(mesh_view, connectivity_view);
+const auto raw = rec::FaceTraces{
+    rec::Trace{rec::LineSides{}, rec::Tvd{gradients}},
+    rec::Trace{rec::PointSides{}, rec::Linear{gradients}}, data};
 
-rec::compute_limiters_async<Real>(exec, raw, factors, rec::BarthJespersen{});
-const auto profiles = rec::limited(raw, factors);
+rec::compute_limiters_async<Real>(exec, values, cell_stencil, rec::FaceChecks{raw}, factors);
+const auto limited = rec::limited(raw, factors);
 ```
 
-This is the scalar outflow pattern. With positive outward mass flux the boundary increment comes from the adjacent owned cell's linear profile. At inflow the scalar transport operator uses its inflow condition. Factor preparation checks the interior trace on all incident physical faces, independently of flow sign, and includes their sampled values in the bounds. The same factor scales all increments of the cell. If a boundary point needs a factor of 1/4 while all other points allow 1, the cell uses 1/4.
+`FaceChecks{raw}` evaluates the same formulas and sides as the flux. Here each physical face checks the linear interior trace regardless of flow direction. The scalar convection operator uses that trace at outflow and evaluates its inflow condition at inflow.
 
-`BarthJespersen` constrains the evaluated traces to their sampled bounds to the precision of the arithmetic and stored factors. `Venkatakrishnan` smooths the response. For example, it returns 3/4 when the increment exactly reaches the allowed bound and the regularization is zero. Nonzero regularization can relax the bounds. Use `Venkatakrishnan{ConstantRegularization<Real>{epsilon}}` to supply a smoothing scale in the variable's units.
+`Componentwise` is the default and writes one factor per variable. With `SharedMinimum`, the smallest factor over all variables is written to either a single shared component or every component of the output pack. Both accept writable mixed-precision destinations. `CellRange` can select a subset of owned cells. The output must cover its end index, and entries outside the range keep their previous values.
 
-Prepare on current data in this order.
+`BarthJespersen` bounds the checked trace values to the sampled range up to rounding. `Venkatakrishnan` smooths the response and can reduce a correction that already fits within the bounds. It returns $3/4$ when the correction reaches a bound and the regularization is zero. A positive `ConstantRegularization<Real>{epsilon}` can relax the bounds. Specify `epsilon` in the units of the reconstructed variable. Cell limiters compute their factors from the supplied check points. If only face centroids are checked, even a linear reconstruction can exceed the sampled bounds elsewhere on the face.
 
-1. Update owned values, exchange the value halo, and fill physical-face samples.
-2. Compute owned derivatives and factors. Queue work on the same execution instance or establish the needed ordering.
-3. Exchange the derivatives and factors before evaluating MPI ghost traces.
+After updating the field, prepare the inputs in this order.
 
-The module allocates no per-launch work arrays. The limiter launch is asynchronous and performs no exchange. The caller retains every backing array through kernel completion. Keep factor destinations separate from inputs. A custom limiter receives a `LimiterContext<Real>` and returns a finite factor in [0,1]. A custom cell stencil may supply `size()`, `size(cell)`, `sample(cell,slot)`, `point(cell,slot)`, and `required_input_size()` for direct limiter preparation without a mesh. It can also supply `point_count(cell)` to check several points without repeating the bound samples.
+1. Exchange the cell averages and fill physical-face samples required by the derivative and limiter stencils.
+2. Compute the owned derivatives, then the owned factors. Use the same execution instance for dependent kernels or synchronize between them.
+3. Exchange the derivatives and factors that the flux will read on ghost sides. A custom stencil that reads remote derivatives during limiter preparation needs them before step 2 as well.
 
-## 4. Quadratic and QUICK
+Limiter preparation queues a kernel with no exchange or temporary work arrays. Keep the input and output allocations alive until the kernel completes, and keep factor storage disjoint from the inputs.
 
-For `Quadratic`, use the volume centroid as the origin, the cell average as the base value, and the true second derivatives in the Hessian. The volume moment tensor holds the averages of the products of the displacement components. The formula adds
+## 4. Fit a quadratic
+
+The quadratic starts from the cell average $\bar q_i$. Let $r$ point from the volume centroid to the evaluation point and let $M_i$ be the volume average of $rr^T$ over that cell. For gradient $g_i$ and Hessian $H_i$, the trace is
 
 $$
-\nabla q_i\cdot r + \tfrac12 H_i:(rr^T-M_i).
+\bar q_i + g_i\cdot r + \tfrac12 H_i:(rr^T-M_i).
 $$
 
-Store mixed terms once in each symmetric tensor. The evaluation includes their factor of two. Subtracting the volume moments makes the increment average to zero. The caller supplies the derivatives and moments.
+The average displacement in the cell is zero. Subtracting $M_i$ also makes the quadratic term average to zero, so the reconstructed polynomial still has average $\bar q_i$. Gradients and Hessians are per variable. The six entries of $M_i$ describe the cell geometry and are shared by all variables.
 
-QUICK interpolates along one projected coordinate. Call `cell_average_quick_stencil` with three indices, the matching projected centroids, the central second moments along the line, and the target coordinate. For point values instead of cell averages use `point_quick_stencil`. On a uniform midpoint stencil the cell-average weights are `{-1/6, 5/6, 1/3}` and the point-sample weights are `{-1/8, 6/8, 3/8}`. Check the returned `valid` flag when preparing the stencil. A degenerate fit or nonfinite weight gives an invalid stencil.
+To find the nine derivatives, require the polynomial based in cell $i$ to match the averages of its sample cells. For sample $j$, with centroid displacement $d_{ij}$ from $i$ to $j$, this gives one equation
 
-Use a custom face stencil with `face(f)` returning `FaceStencil{left,right}` and `boundary_side(f)` returning one prepared side. Its `required_input_size()` must cover every sample it can use, including the furthest local index and any remote samples represented locally. For example, indices {0,1,5} require at least six values. Transport validation checks that extent before launching. The caller assembles and populates those samples. QUICK reproduces polynomials along its projected line, including quadratic cell averages when their moments are supplied.
+$$
+\bar q_j-\bar q_i
+= g_i\cdot d_{ij} + \tfrac12 H_i:(d_{ij}d_{ij}^T+M_j-M_i).
+$$
 
-A custom formula declares its `Geometry` and implements `increment<Real>(side, values, component)`. Add a host `visit_inputs(visitor)` that calls `visitor(name, provider)` for auxiliary fields that should have their extents checked. A provider can report a memory space and a size. This keeps validation and ownership with the inputs of the specific formula.
+Only the geometry enters the least-squares matrix. The host builder uses QR to compute weights that map value differences to derivatives. It stores nine double-precision weights per stencil sample, shared by all fields. At each field update the kernel multiplies those weights by the current differences to compute the gradient and Hessian of each variable. Suppose we know the exact cell averages of a quadratic field. If the stencil gives us enough information to determine all nine derivatives, the reconstructed value at any point matches the original field value up to rounding.
+
+On a complete single-rank mesh, use `build_mesh_quadratic_stencil`. The host mesh already contains the centroids. Request its second moments and face-neighbour connectivity, then upload the weights and expose the moments to the execution space.
+
+```cpp
+#include <krona/numerics/reconstruction/quadratic.hpp>
+#include <krona/numerics/reconstruction/quadratic/host/mesh_stencil.hpp>
+#include <krona/mesh/device/aux_storage.hpp>
+
+// Setup, once for this mesh and local numbering.
+const auto neighbours = mesh::host::build_aux_connectivity(host, mesh::AuxConnType::CellCellsByFace);
+const auto moments = mesh::host::build_aux_geometry(host, mesh::AuxGeomType::CellSecondMoments);
+const auto stencil = rec::build_mesh_quadratic_stencil(host, neighbours, moments);
+const rec::QuadraticPlan plan(stencil, exec);
+const mesh::device::AuxGeometryStorage moment_storage(moments, exec);
+const rec::QuadraticCoefficients<Exec, decltype(values)::components> coefficients(exec, plan.owned_cells());
+const auto quadratic = coefficients.formula(moment_storage.view().cell_second_moments);
+
+// Each time the averages change, before evaluating the trace.
+rec::compute_quadratic_coefficients_async(exec, plan, values, coefficients);
+// Use quadratic with PointSides, or pass a PointSide directly to evaluate_side.
+```
+
+The builder adds complete rings of face neighbours until the nine columns have full rank, up to `max_rings` (three by default). A boundary cell uses real cells on the available side. If the fit fails, the builder tries three gradient coefficients, then falls back to the cell average. Check `stencil.degree[i]` for the result. If the base and all sample centroids lie in one plane, even the 3D gradient fit loses rank and that cell falls back to a constant.
+
+For MPI, use `build_quadratic_stencil` with local and imported centroids, moments and the face adjacency needed to walk the requested rings. The application supplies the extra connectivity and exchanges the sampled averages. Use the same indices for the geometry and values. The fit writes owned rows. To evaluate a quadratic based in a ghost cell, also provide its fitted derivatives and moments, usually by publishing the owner's coefficients into ghost-capable arrays. Bind those arrays as providers in `Quadratic{gradients, hessians, moments}`. Rebuild weights after geometry or numbering changes. See [mesh auxiliary geometry](MESH-HOST.md#5-auxiliary-geometry).
+
+## 5. Prepare QUICK weights
+
+QUICK fits a parabola along one coordinate using three samples ordered upstream, base, downstream for the trace being evaluated. The upstream value is an actual stored sample. The helper uses the projected coordinate of each sample centroid, so collinearity is unnecessary for the algebra. Choose a sample on the upstream side in that coordinate. A sample far off the line can carry transverse variation that the 1D fit cannot represent.
+
+Use `cell_average_quick_stencil` for cell averages. Supply the central variance of each sample along the same coordinate ($e^T M_i e$ for unit direction $e$). Three unit-width cells with centroids at $-1,0,1$ give weights $(-1/6,5/6,1/3)$ at $1/2$. For point samples at those same coordinates, `point_quick_stencil` gives $(-1,6,3)/8$.
+
+```cpp
+const auto side = rec::cell_average_quick_stencil<double>(
+    {13, 14, 15}, {-1.0, 0.0, 1.0}, {1.0/12, 1.0/12, 1.0/12}, 0.5);
+krona::mpi::require(side.valid, "QUICK stencil must have a valid fit");
+// In the consuming kernel, after the three averages are ready.
+const auto state = rec::evaluate_side<Real>(rec::Quick{}, side, values);
+```
+
+The builder reports `valid == false` for invalid geometry, a singular or nearly singular fit, or nonfinite weights. Handle that outcome before evaluating `Quick`. For use with a mesh operator, supply an inner side provider that returns the prepared `ThreePointStencil` for each side and point. Choose the boundary formula separately. A linear boundary trace uses the adjacent cell gradient and needs no third sample.
+
+## 6. Supply your own stencils
+
+A face provider returns the descriptor expected by its formula. The two providers in `FaceTraces` can share data via its third member, or store their own data and use the default `NoStencilData`.
+
+| Provider | Required methods |
+| --- | --- |
+| Inner | Device-callable `inner_side(data, point, side)` and host `inner_extents(data)`. Add `inner_pair(data, point)` to share work when evaluating both traces. |
+| Boundary | Device-callable `boundary_side(data, point)` and host `boundary_extents(data)`. |
+
+The extent methods return `StencilExtents{base_cells, value_entries}`. These are array lengths in local index space. For a trace based in cell 2 that also reads samples 1 and 7, use at least `{3, 8}`. The base-cell derivatives need entries through index 2, while the value pack needs entries through index 7. For a point stencil that only reads its base cell, `value_entries = 0` is enough. Use bounds that cover every face and point the provider can return.
+
+A formula implements device-callable `increment<Real>(side, values, component)`, or `increments<Real>(side, values)` returning `Kokkos::Array<Real, Values::components>` for a coupled calculation. If both are present, both must give the same corrections. To validate an auxiliary input, implement host `visit_inputs(visitor, extent)` and call `visitor(name, provider, length, layout)` for each input. Use `extent.base_cells` for a field read on the base cell. `InputComponents::PerVariable` checks for one component per variable. `SharedOrPerVariable` also accepts one shared component. Omit the layout for inputs like cell moments that are independent of component count. Providers can expose `memory_space`, `size()` and `components` for the corresponding checks.
+
+For a custom limiter stencil, report `owned_cells()` and `required_value_entries()`. Give each cell a sample list via `sample_count(cell)` and `sample(cell, slot)`, and a check-point list via `point_count(cell)` and `point(cell, slot)`. With `FaceChecks{traces}` return `FaceCheckPoint` objects that identify the face point and side. With `PointChecks{formula, value_entries}` return the descriptors accepted by the formula and report any extra value extent. Separate point and sample lists let you check several points on a face with one set of bounds. A custom limiter takes `LimiterContext<Real>` and returns a finite factor in `[0, 1]`.

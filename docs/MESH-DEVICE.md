@@ -144,6 +144,8 @@ Cache counts come from the cache itself. Storage cannot establish that a cache b
 
 Auxiliary views are independent descriptors, outside `MeshView`. Pass only those a kernel needs; `has(flag)` and convenience predicates such as `has_cell_faces()` report attached groups.
 
+Select `AuxGeomType::CellSecondMoments` in `AuxGeometryStorage` to expose the precomputed `cell_second_moments(cell)` tensor. Its entries follow the mesh's owned and ghost cell order. The kernel can use the tensors directly with [quadratic reconstruction](NUMERICS-RECONSTRUCTION.md#4-fit-a-quadratic).
+
 ## 4. Ownership and lifetime
 
 Storage chooses its behaviour from `Exec::memory_space`:

@@ -37,7 +37,7 @@ Pass a device-copyable molecular property model. In viscous mode its `evaluate<R
 | Option | Effect |
 | --- | --- |
 | `flux` | Selects HLLC, HLL, Rusanov or Roe for the Euler residual. Roe requires a calorically perfect EOS with a public `gamma` member and `p = (gamma - 1)*rho*e`. |
-| `reconstruction` | Selects first order, linear, MUSCL kappa, or TVD. Higher-order profiles can use the Barth–Jespersen cell limiter. TVD also has its own slope-ratio limiter. |
+| `reconstruction` | Selects first order, linear, MUSCL kappa, or TVD. Higher-order traces can use the Barth–Jespersen cell limiter. TVD also has its own slope-ratio limiter. |
 | `gradient` | Sets the cell gradient method and its geometry requirements. |
 | `pseudo_time` | Sets the CFL, update relaxation, residual tolerances, and maximum number of updates. |
 | `linear` | Sets the [linear solver](LINALG.md), preconditioner, and stopping controls for the correction equation. |
@@ -127,4 +127,4 @@ The overload `solve_steady(boundary, observe)` calls the host callback on every 
 
 Enable `Options::measure_iteration_time` for per-rank phase timings in seconds. They cover field preparation, residual, Jacobian, linear solve, and state update. Total time excludes the callback. The app reduces each duration by maximum across ranks and prints milliseconds.
 
-See [the Euler operator](TRANSPORT-EULER.md) and [the viscous operator](TRANSPORT-VISCOUS.md) for their residual and linearization contracts.
+See [the Euler operator](TRANSPORT-EULER.md) and [the viscous operator](TRANSPORT-VISCOUS.md) for their residual and linearization contracts. For the trace inputs and how the solver's limiter factors are computed, see [reconstruction](NUMERICS-RECONSTRUCTION.md#3-prepare-and-use-cell-factors).
