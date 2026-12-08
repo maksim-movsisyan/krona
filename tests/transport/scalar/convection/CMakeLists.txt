@@ -23,12 +23,12 @@ set(expected "mass flux must be finite" "missing or nonfinite inflow value"
     "invalid component extent or storage" "extent must equal the local patch face count"
     "extent must equal the local patch face count" "unknown patch ID"
     "patch range mismatch" "missing or nonfinite inflow value"
-    "reconstruction input extent is too short" "reconstruction input extent is too short"
+    "gradient extent is too short" "factor extent is too short"
     "invalid reconstruction component" "invalid reconstructed increment" "in-place residual"
     "call begin_async" "nonfinite or unrepresentable" "nonfinite or unrepresentable"
     "source density must be finite" "time must be finite")
 list(LENGTH cases count) 
-math(EXPR last "${count}-1")
+math(EXPR last "${count}-1")  
 foreach(i RANGE "${last}")
     list(GET cases "${i}" name)
     list(GET expected "${i}" diagnostic)

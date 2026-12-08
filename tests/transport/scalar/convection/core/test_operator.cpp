@@ -1,6 +1,6 @@
 #include <krona/transport/face_range.hpp>
 #include <krona/numerics/reconstruction/reconstruction.hpp>
-#include <krona/numerics/reconstruction/stencil_data.hpp>
+#include "common/reconstruction.hpp"
 #include <common/test_support.hpp>
 #include <common/view_snapshot.hpp>
 #include <krona/transport/scalar/convection/operator.hpp>
@@ -23,7 +23,7 @@ namespace bc = boundary::scalar;
 using Exec = execution::ExecutionSpace;
 using Space = typename Exec::memory_space;
 using Real = ComputeReal;
-using test::check;
+using test::check; 
 using test::host_snapshot;
 #include "fixture.hpp"
 
@@ -155,9 +155,9 @@ void equation(const Exec& exec, bool duplicate=false, bool empty_last=false, boo
     });
     const auto reconstruction=[&]{
         if constexpr (HighOrder) {
-            const rec::StencilData<Space, Real> stencil(plan.mesh_view(), plan.connectivity_view());
+            const rec::StencilData<Space, Real> stencil(plan.mesh_view());
             const auto slopes = rec::gradient_pack(g);
-            return cv::make_reconstruction(rec::face_profiles(stencil, fields::pack(phi), scheme(slopes), rec::Linear{slopes}));
+            return cv::make_reconstruction(test::mesh_traces(stencil, scheme(slopes), rec::Linear{slopes}), fields::pack(phi));
         } else {
             return cv::NoReconstruction{};
         }
@@ -349,9 +349,9 @@ void split_ranges(const Exec& exec)
     const auto owned_field = Kokkos::subview(field, std::pair<std::size_t, std::size_t>{0, rows});
     const auto gradients = rec::gradients(fields::pack(q.component(1)), fields::pack(q.component(2)),
                                          fields::pack(q.component(3)));
-    const rec::StencilData<Space, Real> stencil(m, a.connectivity.view());
+    const rec::StencilData<Space, Real> stencil(m);
     const auto reconstruction = cv::make_reconstruction(
-        rec::face_profiles(stencil, fields::pack(field), rec::Linear{gradients}));
+        test::mesh_traces(stencil, rec::Linear{gradients}), fields::pack(field));
     halo::Exchange<Real, Exec> halo(m, a.mesh.halo_plan(), comm, 95, exec, halo::Transfer::HostStaged);
     halo.add_field(q);
     halo.prepare();

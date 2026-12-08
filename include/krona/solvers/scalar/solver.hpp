@@ -9,7 +9,7 @@
 #include <krona/linalg/solver.hpp>
 #include <krona/mesh/device/aux_view.hpp>
 #include <krona/numerics/gradient/gradient_operator.hpp>
-#include <krona/numerics/reconstruction/stencil_data.hpp>
+#include <krona/numerics/reconstruction/mesh.hpp>
 #include <krona/numerics/time/derivative.hpp>
 #include <krona/solvers/scalar/detail/reconstruction.hpp>
 #include <krona/solvers/scalar/options.hpp>
@@ -109,7 +109,8 @@ public:
             gradient_halo_.emplace(mesh, halo_plan, comm, options_.gradient_tag, exec);
             gradient_halo_->add_field(gradients_->view());
             if (options_.reconstructs()) {
-                stencil_.emplace(mesh, connectivity);
+                stencil_.emplace(mesh);
+                cell_stencil_.emplace(mesh, connectivity);
                 factors_.emplace("scalar_solver/limiter", cells, fields::FieldLocation::Cell, exec);
                 factors_->fill_async(exec, Storage{1});
                 if (options_.reconstruction.cell_limiter != ts::CellLimiter::None)
@@ -220,6 +221,7 @@ private:
     std::optional<df::DiffusionOperator<Exec, Real>> diffusion_;
     std::optional<gr::GradientOperator<Exec>> gradient_;
     std::optional<rec::StencilData<Space, Real>> stencil_;
+    std::optional<rec::MeshCellStencil<Space>> cell_stencil_;
     std::optional<fields::FieldStorage<Storage, 3, Exec>> gradients_;
     std::optional<fields::FieldStorage<Storage, 1, Exec>> factors_;
     std::optional<halo::Exchange<Storage, Exec>> gradient_halo_;

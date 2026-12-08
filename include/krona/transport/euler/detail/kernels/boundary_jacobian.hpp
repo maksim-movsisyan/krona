@@ -1,7 +1,7 @@
 #pragma once
 
 #include <krona/boundary/geometry_view.hpp>
-#include <krona/numerics/reconstruction/types.hpp>
+#include <krona/numerics/reconstruction/limiter_types.hpp>
 #include <krona/transport/detail/assembly_output.hpp>
 #include <krona/transport/euler/boundary_jacobian.hpp>
 #include <krona/transport/euler/detail/face_physics.hpp>

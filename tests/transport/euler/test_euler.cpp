@@ -52,19 +52,18 @@ void split_additive(const Exec& exec)
 template<class Fields, class Formula>
 auto high_order(const Grid& grid, const Fields& fields, Formula formula)
 {
-    const rec::StencilData<Space, R> stencil(grid.storage.view(), grid.connectivity.view());
-    return eu::Reconstruction{rec::face_profiles(stencil, fields.primitive(), formula)};
+    const rec::StencilData<Space, R> stencil(grid.storage.view());
+    return eu::Reconstruction{krona::test::mesh_traces(stencil, formula), fields.primitive()};
 }
 
 /// @brief Supplies a configured reconstruction policy to check parameter forwarding.
 template<class Gradients>
 struct ScaledLinear {
-    static constexpr auto geometry = rec::Geometry::Point;
     rec::Linear<Gradients> linear;
     R scale = 0;
 
     template<class Visitor>
-    void visit_inputs(Visitor&& visit) const { linear.visit_inputs(visit); }
+    void visit_inputs(Visitor&& visit, rec::StencilExtents extent) const { linear.visit_inputs(visit, extent); }
 
     template<class Real, class Side, class Values>
     KOKKOS_INLINE_FUNCTION Real increment(const Side& side, const Values& values, std::size_t component) const {
@@ -114,7 +113,7 @@ void affine(const Exec& exec)
     const auto first_order=fields.snapshot();fields.zero(exec);
     krona::fields::FieldStorage<S,1,Exec> factors("factors",2,krona::fields::FieldLocation::Custom,exec);factors.fill_async(exec,S{0});
     const auto unlimited = high_order(grid, fields, rec::Linear{rec::gradient_pack(gradients.view())});
-    const auto limited = eu::Reconstruction{rec::limited(unlimited.profiles, krona::fields::pack(factors.view()))};
+    const auto limited = eu::Reconstruction{rec::limited(unlimited.traces, krona::fields::pack(factors.view())), unlimited.values()};
     status.begin_async();op.add_inner_residual_async(limited,fields.output(),status);(void)status.check();
     const auto result_limited=fields.snapshot();for(std::size_t i=0;i<2;++i)for(int c=0;c<5;++c)
         near(result_limited(i,c),first_order(i,c),tolerance(),"zero external factors select first order");
@@ -447,9 +446,8 @@ void profiled_inlet(const Exec& exec)
     const auto face=layout.catalog().patches()[0].range.begin;
     krona::test::equal(h(face),1,"Prepared inlet consumes face slots without resampling the profile");
     fields.zero(exec);status.begin_async();
-    const auto cell_only = eu::Reconstruction{rec::face_profiles(
-        rec::StencilData<Space, R>{grid.storage.view(), grid.connectivity.view()},
-        fields.cell_primitives(grid), rec::FirstOrder{})};
+    const auto cell_only = eu::Reconstruction{krona::test::mesh_traces(
+        rec::StencilData<Space, R>{grid.storage.view()}, rec::FirstOrder{}), fields.cell_primitives(grid)};
     op.add_residual_async(cell_only,fields.output(),boundary,status,eu::EvaluatedExterior<>{},R{2});(void)status.check();
     Kokkos::deep_copy(h,calls);krona::test::equal(h(face),2,"Evaluated inlet samples its parameter once at the requested time");
 }

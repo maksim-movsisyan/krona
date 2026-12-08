@@ -59,22 +59,22 @@ void gradient_packs(const Exec& exec)
 /// @brief Supplies one owner and two neighbouring samples at opposite face offsets.
 struct Samples {
     /// @brief Returns the number of cells whose factors are computed.
-    KOKKOS_INLINE_FUNCTION std::size_t size() const { return 1; }
+    KOKKOS_INLINE_FUNCTION std::size_t owned_cells() const { return 1; }
 
     /// @brief Includes the owner and both sample values in the input extent.
-    KOKKOS_INLINE_FUNCTION std::size_t required_input_size() const { return 3; }
+    KOKKOS_INLINE_FUNCTION std::size_t required_value_entries() const { return 3; }
 
     /// @brief Returns the two face samples used by this owner.
-    KOKKOS_INLINE_FUNCTION std::size_t size(std::size_t) const { return 2; }
+    KOKKOS_INLINE_FUNCTION std::size_t sample_count(std::size_t) const { return 2; }
+    KOKKOS_INLINE_FUNCTION std::size_t point_count(std::size_t) const { return 2; }
 
     /// @brief Returns a sample index and its owner-side reconstruction geometry.
     KOKKOS_INLINE_FUNCTION std::size_t sample(std::size_t, std::size_t k) const { return 1 + k; }
 
-    KOKKOS_INLINE_FUNCTION rec::CellSide<double> point(std::size_t cell, std::size_t k) const
+    KOKKOS_INLINE_FUNCTION rec::PointSide<double> point(std::size_t cell, std::size_t k) const
     {
-        const auto sample = k+1;
         const double sign = k == 0 ? -1.0 : 1.0;
-        return {cell, sample, {0.5*sign, 0, 0}, {sign, 0, 0}, 0.5};
+        return {cell, {0.5*sign, 0, 0}};
     }
 };
 
@@ -99,7 +99,7 @@ void mixed_factors(const Exec& exec)
     const auto linear = rec::Linear{rec::gradient_pack(fields::pack(x.as_const(), y.as_const()))};
     const auto output = fields::pack(fa.view(), fb.view());
     static_assert(!decltype(output)::homogeneous);
-    rec::compute_limiters_async<double>(exec, Samples{}, values, linear, output);
+    rec::compute_limiters_async<double>(exec, values, Samples{}, rec::PointChecks{linear}, output);
     test::near(snapshot(fa.view().component(0), exec)(0), 0.25F, 0.0F, "float factor destination");
     test::near(snapshot(fb.view().component(0), exec)(0), 0.5, 0.0, "double factor destination");
 
@@ -115,7 +115,7 @@ void mixed_factors(const Exec& exec)
     test::near(host(1), 1.0, 0.0, "limited double component");
 
     // SharedMinimum applies the strictest factor to both components and preserves tails.
-    rec::compute_limiters_async<double>(exec, Samples{}, values, linear, output, rec::BarthJespersen{}, rec::SharedMinimum{});
+    rec::compute_limiters_async<double>(exec, values, Samples{}, rec::PointChecks{linear}, output, rec::BarthJespersen{}, rec::SharedMinimum{});
     const auto ha = snapshot(fa.view().component(0), exec);
     const auto hb = snapshot(fb.view().component(0), exec);
     test::near(ha(0), 0.25F, 0.0F, "shared float destination"); test::near(hb(0), 0.25, 0.0, "shared double destination");
@@ -137,7 +137,9 @@ struct Tensors {
 /// @brief Requires cell moments while deliberately requiring no gradient or Hessian.
 struct MomentOnly {
     Tensors moments;
-    template<class Visitor> void visit_inputs(Visitor&& visit) const { visit("moment", moments); }
+    template<class Visitor> void visit_inputs(Visitor&& visit, rec::StencilExtents extent) const {
+        visit("moment", moments, extent.base_cells);
+    }
 
     /// @brief Uses only the owner's xx moment as the proposed increment.
     template<class R, class S, class D>
@@ -147,7 +149,9 @@ struct MomentOnly {
 /// @brief Requires a Hessian while deliberately requiring no gradient or moment.
 struct HessianOnly {
     Tensors hessians;
-    template<class Visitor> void visit_inputs(Visitor&& visit) const { visit("Hessian", hessians); }
+    template<class Visitor> void visit_inputs(Visitor&& visit, rec::StencilExtents extent) const {
+        visit("Hessian", hessians, extent.base_cells);
+    }
 
     /// @brief Uses only the selected scalar Hessian's xx component.
     template<class R, class S, class D>
@@ -164,8 +168,8 @@ void requirements_test(const Exec& exec)
     });
 
     const auto values = fields::pack(q);
-    rec::compute_limiters_async(exec, Samples{}, values, MomentOnly{{RejectMoment ? 0U : 1U}}, fields::pack(f));
-    rec::compute_limiters_async(exec, Samples{}, values, HessianOnly{{RejectHessian ? 0U : 1U}}, fields::pack(f));
+    rec::compute_limiters_async(exec, values, Samples{}, rec::PointChecks{MomentOnly{{RejectMoment ? 0U : 1U}}}, fields::pack(f));
+    rec::compute_limiters_async(exec, values, Samples{}, rec::PointChecks{HessianOnly{{RejectHessian ? 0U : 1U}}}, fields::pack(f));
     test::near(snapshot(f, exec)(0), 0.25, 0.0, "independent tensor requirements");
 }
 

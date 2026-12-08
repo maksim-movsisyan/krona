@@ -1,7 +1,7 @@
 #pragma once
 
-#include <krona/numerics/reconstruction/types.hpp>
-#include <krona/execution/types.hpp>
+#include <krona/numerics/reconstruction/limiter_types.hpp>
+#include <krona/numerics/reconstruction/evaluate.hpp>
 
 #include <utility>
 
@@ -53,10 +53,10 @@ struct LimitPoint {
     template <class Formula, class Side>
     KOKKOS_INLINE_FUNCTION void operator()(const Formula& formula, const Side& side) const {
         KOKKOS_ASSERT(side.cell == cell);
+        const auto increments = evaluate_increments<Real>(formula, side, values);
         for (std::size_t c = 0; c < N; ++c) {
-            const Real delta = formula.template increment<Real>(side, values, c);
             const Real factor = static_cast<Real>(
-                limiter(LimiterContext<Real>{cell, c, base[c], minimum[c], maximum[c], delta}));
+                limiter(LimiterContext<Real>{cell, c, base[c], minimum[c], maximum[c], increments[c]}));
             KOKKOS_ASSERT(Kokkos::isfinite(factor) && factor >= Real{0} && factor <= Real{1});
             factors[c] = Kokkos::min(factors[c], factor);
         }
@@ -65,48 +65,50 @@ struct LimitPoint {
 
 /// @brief Computes and stores the reconstruction limiter factors for one cell per call.
 /// @tparam Real Floating-point type used to compute bounds and factors.
-/// @tparam Profiles FaceProfiles for mesh faces or CellProfiles for a custom stencil.
-/// Both provide the values for the bounds and the reconstruction to test at each point.
+/// @tparam Values Readable values for every base cell and sampled entry.
+/// @tparam Stencil Owned rows that supply bounds and the independent list of check points (e.g MeshCellStencil from mesh/cell_stencil.hhpp)
+/// @tparam Checks Maps each check point to the unlimited formula and side descriptor.
 /// @tparam Output Writable field or pack where the factors are stored by cell and component.
 /// @tparam Limiter Rule, such as BarthJespersen, that uses the bounds and a proposed correction
 /// to choose a factor between zero and one at a test point.
 /// @tparam Coupling Componentwise keeps each component's factor. SharedMinimum uses the
 /// smallest factor across components and writes it to every output component.
-template <class Real, class Profiles, class Output, class Limiter, class Coupling>
+template <class Real, class Values, class Stencil, class Checks, class Output, class Limiter, class Coupling>
 struct PrepareFactors {
-    Profiles profiles;
+    Values values;
+    Stencil stencil;
+    Checks checks;
     Output output;
     Limiter limiter;
 
     /// @brief Finds the cell's bounds, tests the reconstruction at each point and writes the factors.
     /// @param cell Local index of the owned cell whose factors are being computed.
     KOKKOS_INLINE_FUNCTION void operator()(std::size_t cell) const {
-        using Values = decltype(profiles.values);
         constexpr auto N = Values::components;
         // Start the bounds with the cell's own values and allow the full correction initially.
         Kokkos::Array<Real, N> base{}, minimum{}, maximum{}, factors{};
         for (std::size_t c = 0; c < N; ++c) {
-            base[c] = minimum[c] = maximum[c] = static_cast<Real>(profiles.values(cell, c));
+            base[c] = minimum[c] = maximum[c] = static_cast<Real>(values(cell, c));
             factors[c] = Real{1};
         }
 
         // Extend the bounds with the sampled values, such as neighbours and boundary values.
-        const auto samples = profiles.sample_count(cell);
+        const auto samples = stencil.sample_count(cell);
         for (std::size_t k = 0; k < samples; ++k) {
-            const auto sample = profiles.stencil.sample(cell, k);
+            const auto sample = stencil.sample(cell, k);
             for (std::size_t c = 0; c < N; ++c) {
-                const Real value = static_cast<Real>(profiles.values(sample, c));
+                const Real value = static_cast<Real>(values(sample, c));
                 minimum[c] = Kokkos::min(minimum[c], value);
                 maximum[c] = Kokkos::max(maximum[c], value);
             }
         }
 
         // Test the correction at each point and keep the smallest factor for each component.
-        const LimitPoint<Real, N, Values, Limiter> limit{cell, profiles.values, limiter, base,
+        const LimitPoint<Real, N, Values, Limiter> limit{cell, values, limiter, base,
                                                          minimum, maximum, factors};
-        const auto points = profiles.point_count(cell);
+        const auto points = stencil.point_count(cell);
         for (std::size_t k = 0; k < points; ++k)
-            profiles.visit_point(cell, k, limit);
+            checks.visit_point(stencil.point(cell, k), limit);
 
         // A shared factor uses the most restrictive component in this cell.
         if constexpr (std::is_same_v<Coupling, SharedMinimum>) {

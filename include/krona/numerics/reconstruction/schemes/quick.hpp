@@ -68,8 +68,6 @@ KOKKOS_INLINE_FUNCTION auto point_quick_stencil(Kokkos::Array<std::size_t, 3> sa
 
 /// @brief Uses the prepared QUICK weights to evaluate a cell-relative increment.
 struct Quick {
-    static constexpr Geometry geometry = Geometry::Explicit;
-
     template <class R, class S, class Values>
     KOKKOS_INLINE_FUNCTION R increment(const S& side, const Values& values, std::size_t c) const {
         KOKKOS_ASSERT(side.valid);

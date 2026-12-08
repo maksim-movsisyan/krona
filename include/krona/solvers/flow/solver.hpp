@@ -8,7 +8,7 @@
 #include <krona/linalg/face_assembly.hpp>
 #include <krona/linalg/solver.hpp>
 #include <krona/numerics/gradient/gradient_operator.hpp>
-#include <krona/numerics/reconstruction/stencil_data.hpp>
+#include <krona/numerics/reconstruction/mesh.hpp>
 #include <krona/solvers/flow/detail/flux.hpp>
 #include <krona/solvers/flow/detail/iteration_timer.hpp>
 #include <krona/solvers/flow/detail/prepare_gradients.hpp>
@@ -134,6 +134,7 @@ private:
     Euler euler_;
     std::optional<Viscous> viscous_; ///< Borrows the plan held by euler_.
     rec::StencilData<Space, Real> stencil_;
+    rec::MeshCellStencil<Space> cell_stencil_;
     linalg::FaceAssemblyPlan<Exec> assembly_;
     Matrix matrix_;
     linalg::Vector<SolverReal, Exec> rhs_, increment_;

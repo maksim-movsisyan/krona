@@ -6,49 +6,60 @@
 #include <utility>
 
 namespace krona::numerics::reconstruction {
+
 namespace detail {
 
-/// @brief Reconstructs each component by adding the scheme's correction to the base cell value.
-/// @tparam Real Floating-point type used for the calculation and result.
-/// @tparam Formula Reconstruction scheme with its inputs already attached, such as a linear scheme with gradients.
-/// @tparam Side Side descriptor with the base cell index and any geometry or sample indices the scheme needs.
-/// @tparam Values Field pack or another reader that provides values by cell or sample index and component.
-/// @tparam Component Compile-time component indices, from 0 to Values::components - 1.
-/// @param formula Scheme that computes the correction for each component.
-/// @param side Side being reconstructed. Its `cell` member selects the base value.
-/// @param values Values for the base cell and any additional samples read by the scheme.
-/// @details The index sequence lets the compiler expand the calculation once for each component.
-template <class Real, class Formula, class Side, class Values, std::size_t... Component>
-KOKKOS_INLINE_FUNCTION auto evaluate_components(const Formula& formula, const Side& side, const Values& values,
-                                                std::index_sequence<Component...>) {
-    return Kokkos::Array<Real, Values::components>{
-        (static_cast<Real>(values(side.cell, Component)) +
-         formula.template increment<Real>(side, values, Component))...};
+template <class Real, class Formula, class Side, class Values, std::size_t... C>
+KOKKOS_INLINE_FUNCTION auto scalar_increments(const Formula& formula, const Side& side, const Values& values,
+                                              std::index_sequence<C...>) {
+    return Kokkos::Array<Real, Values::components>{formula.template increment<Real>(side, values, C)...};
 }
 
 } // namespace detail
 
-/// @brief Evaluates one reconstructed state in the caller's kernel.
-/// @tparam Real Arithmetic type of the result.
-/// @tparam Formula Bound formula that returns the change from the base cell value.
-/// @tparam Side Geometry or explicit samples for the requested side.
-/// @tparam Values Provider of base values in component order.
+/// @brief Evaluates all corrections relative to side.cell, in field component order.
+/// @details A coupled formula can implement increments<Real>(side, values) returning
+/// Kokkos::Array<Real, Values::components>. Otherwise the scalar formula is evaluated per component.
 template <class Real = ComputeReal, class Formula, class Side, class Values>
-KOKKOS_INLINE_FUNCTION auto evaluate_side(const Formula& formula, const Side& side, const Values& values) {
+KOKKOS_INLINE_FUNCTION auto evaluate_increments(const Formula& formula, const Side& side, const Values& values) {
     static_assert(std::is_floating_point_v<Real> && Values::components > 0);
-    return detail::evaluate_components<Real>(formula, side, values,
-                                             std::make_index_sequence<Values::components>{});
+
+    if constexpr (requires { formula.template increments<Real>(side, values); }) {
+        auto increments = formula.template increments<Real>(side, values);
+        static_assert(std::is_same_v<decltype(increments), Kokkos::Array<Real, Values::components>>);
+        return increments;
+    } else {
+        return detail::scalar_increments<Real>(formula, side, values, std::make_index_sequence<Values::components>{});
+    }
 }
 
-/// @brief Evaluates owner and neighbour states at the same face point.
-/// @tparam Real Arithmetic type of both results.
-/// @tparam Formula Bound formula to use on both sides.
-/// @tparam Face Pair with left and right side descriptors.
-/// @tparam Values Provider of values for all referenced cells.
-template <class Real = ComputeReal, class Formula, class Face, class Values>
-KOKKOS_INLINE_FUNCTION auto evaluate(const Formula& formula, const Face& face, const Values& values) {
-    return FaceValues<Real, Values::components>{evaluate_side<Real>(formula, face.left, values),
-                                                evaluate_side<Real>(formula, face.right, values)};
+/// @brief Evaluates one correction, using the scalar path when the scheme supplies it.
+/// @details A scheme providing both paths must give the same correction for each component.
+template <class Real = ComputeReal, class Formula, class Side, class Values>
+KOKKOS_INLINE_FUNCTION Real evaluate_increment(const Formula& formula, const Side& side, const Values& values, std::size_t component) {
+    static_assert(std::is_floating_point_v<Real> && Values::components > 0);
+    KOKKOS_ASSERT(component < Values::components);
+    if constexpr (requires { formula.template increment<Real>(side, values, component); })
+        return formula.template increment<Real>(side, values, component);
+    else
+        return evaluate_increments<Real>(formula, side, values)[component];
+}
+
+/// @brief Evaluates a full state at the point or prepared stencil described by side.
+template <class Real = ComputeReal, class Formula, class Side, class Values>
+KOKKOS_INLINE_FUNCTION auto evaluate_side(const Formula& formula, const Side& side, const Values& values) {
+    auto state = evaluate_increments<Real>(formula, side, values);
+    for (std::size_t c = 0; c < Values::components; ++c)
+        state[c] += static_cast<Real>(values(side.cell, c));
+    return state;
+}
+
+/// @brief Evaluates two explicitly prepared sides using the same formula and value field.
+/// @tparam Pair Any pair with left and right descriptors. Each names its own base cell.
+template <class Real = ComputeReal, class Formula, class Pair, class Values>
+KOKKOS_INLINE_FUNCTION auto evaluate_pair(const Formula& formula, const Pair& sides, const Values& values) {
+    return SidePair{evaluate_side<Real>(formula, sides.left, values),
+                    evaluate_side<Real>(formula, sides.right, values)};
 }
 
 } // namespace krona::numerics::reconstruction

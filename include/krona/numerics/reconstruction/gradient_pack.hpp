@@ -15,11 +15,10 @@ template <class X, class Y, class Z>
 struct GradientPack {
     static_assert(X::components == Y::components && X::components == Z::components);
     static constexpr std::size_t components = X::components;
-    using value_type =
-        std::common_type_t<typename X::value_type, typename Y::value_type, typename Z::value_type>;
+    using value_type = std::common_type_t<typename X::value_type, typename Y::value_type, typename Z::value_type>;
     using memory_space = typename X::memory_space;
-    static_assert(std::is_same_v<memory_space, typename Y::memory_space> &&
-                  std::is_same_v<memory_space, typename Z::memory_space>);
+    static_assert(std::is_same_v<memory_space, typename Y::memory_space> && std::is_same_v<memory_space, typename Z::memory_space>);
+    
     X x;
     Y y;
     Z z;

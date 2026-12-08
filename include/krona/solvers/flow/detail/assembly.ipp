@@ -6,39 +6,42 @@ void Solver<Exec, Real, Properties, EOS, Storage>::add_inner_residual(Output out
     const auto& values = field_;
     if (!options_.reconstruction.needs_gradients()) {
         if (gradient_halo_) gradient_halo_->exchange();
-        const auto profiles = rec::face_profiles(stencil_, values, rec::FirstOrder{});
-        euler_.add_inner_residual_async(eu::Reconstruction{profiles}, output, status_);
+        const auto trace = rec::Trace{rec::CellSides{}, rec::FirstOrder{}};
+        euler_.add_inner_residual_async(eu::Reconstruction{rec::FaceTraces{trace, trace, stencil_}, values},
+                                        output, status_);
         return;
     }
 
     const auto gradients = rec::gradient_pack(*gradients_);
-    detail::with_high_order_formula<Real>(options_.reconstruction, gradients, [&](auto formula) {
-        const auto profiles = rec::face_profiles(stencil_, values, formula, rec::Linear{gradients});
+    detail::with_high_order_trace<Real>(options_.reconstruction, gradients, [&](auto inner) {
+        const auto traces = rec::FaceTraces{inner, rec::Trace{rec::PointSides{}, rec::Linear{gradients}}, stencil_};
         if (factors_) {
             const auto factors = fields::pack(factors_->view());
-            rec::compute_limiters_async<Real>(exec_, profiles, factors);
+            rec::compute_limiters_async<Real>(exec_, values, cell_stencil_, rec::FaceChecks{traces}, factors);
             gradient_halo_->exchange();
-            euler_.add_inner_residual_async(eu::Reconstruction{rec::limited(profiles, factors)}, output, status_);
+            euler_.add_inner_residual_async(eu::Reconstruction{rec::limited(traces, factors), values}, output, status_);
         } else {
             gradient_halo_->exchange();
-            euler_.add_inner_residual_async(eu::Reconstruction{profiles}, output, status_);
+            euler_.add_inner_residual_async(eu::Reconstruction{traces, values}, output, status_);
         }
     });
 }
 
-// Physical faces use the same linear profile in the residual and boundary Jacobian.
+// Physical faces use the same linear trace in the residual and boundary Jacobian.
 template<class Exec, class Real, class Properties, class EOS, class Storage>
 template<class Visit>
 void Solver<Exec, Real, Properties, EOS, Storage>::with_boundary_reconstruction(const Visit& visit) const {
     const auto& values = field_;
-    if (!options_.reconstruction.needs_gradients())
-        return visit(eu::Reconstruction{rec::face_profiles(stencil_, values, rec::FirstOrder{})});
+    if (!options_.reconstruction.needs_gradients()) {
+        const auto trace = rec::Trace{rec::CellSides{}, rec::FirstOrder{}};
+        return visit(eu::Reconstruction{rec::FaceTraces{trace, trace, stencil_}, values});
+    }
 
-    const auto linear = rec::Linear{rec::gradient_pack(*gradients_)};
-    const auto profiles = rec::face_profiles(stencil_, values, linear);
+    const auto trace = rec::Trace{rec::PointSides{}, rec::Linear{rec::gradient_pack(*gradients_)}};
+    const auto traces = rec::FaceTraces{trace, trace, stencil_};
     if (factors_)
-        return visit(eu::Reconstruction{rec::limited(profiles, fields::pack(factors_->view()))});
-    visit(eu::Reconstruction{profiles});
+        return visit(eu::Reconstruction{rec::limited(traces, fields::pack(factors_->view())), values});
+    visit(eu::Reconstruction{traces, values});
 }
 
 template<class Exec, class Real, class Properties, class EOS, class Storage>

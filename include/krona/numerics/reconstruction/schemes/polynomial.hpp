@@ -6,8 +6,6 @@ namespace krona::numerics::reconstruction {
 
 /// @brief Uses the base cell value at every point.
 struct FirstOrder {
-    static constexpr Geometry geometry = Geometry::Cell;
-
     template <class R, class Side, class Values>
     KOKKOS_INLINE_FUNCTION R increment(const Side&, const Values&, std::size_t) const {
         return R{0};
@@ -18,12 +16,11 @@ struct FirstOrder {
 /// @tparam Gradients Provider returning {dq/dx, dq/dy, dq/dz} at (cell, component).
 template <class Gradients>
 struct Linear {
-    static constexpr Geometry geometry = Geometry::Point;
     Gradients gradients;
 
     template <class Visitor>
-    void visit_inputs(Visitor&& visit) const {
-        visit("gradient", gradients);
+    void visit_inputs(Visitor&& visit, StencilExtents extent) const {
+        visit("gradient", gradients, extent.base_cells, InputComponents::PerVariable);
     }
 
     template <class R, class Side, class Values>
@@ -38,16 +35,15 @@ struct Linear {
 /// @tparam Moments Symmetric volume averages of r*r^T at (cell), with r measured from the volume centroid.
 template <class Gradients, class Hessians, class Moments>
 struct Quadratic {
-    static constexpr Geometry geometry = Geometry::Point;
     Gradients gradients;
     Hessians hessians;
     Moments moments;
 
     template <class Visitor>
-    void visit_inputs(Visitor&& visit) const {
-        visit("gradient", gradients);
-        visit("Hessian", hessians);
-        visit("moment", moments);
+    void visit_inputs(Visitor&& visit, StencilExtents extent) const {
+        visit("gradient", gradients, extent.base_cells, InputComponents::PerVariable);
+        visit("Hessian", hessians, extent.base_cells, InputComponents::PerVariable);
+        visit("moment", moments, extent.base_cells);
     }
 
     template <class R, class Side, class Values>

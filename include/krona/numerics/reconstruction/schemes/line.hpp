@@ -50,14 +50,13 @@ KOKKOS_INLINE_FUNCTION R face_fraction(const S& side) {
 /// @tparam Skew Policy adding the transverse correction.
 template <class Gradients, class Parameter = ComputeReal, class Skew = LinearSkewCorrection>
 struct MusclKappa {
-    static constexpr Geometry geometry = Geometry::Line;
     Gradients gradients;
     Parameter kappa = Parameter{1} / Parameter{3};
     Skew skew{};
 
     template <class Visitor>
-    void visit_inputs(Visitor&& visit) const {
-        visit("gradient", gradients);
+    void visit_inputs(Visitor&& visit, StencilExtents extent) const {
+        visit("gradient", gradients, extent.base_cells, InputComponents::PerVariable);
     }
 
     template <class R, class S, class Values>
@@ -80,15 +79,14 @@ struct MusclKappa {
 template <class Gradients, class Limiter = tvd::VanLeer, class Ratio = DarwishMoukalled,
           class Skew = LinearSkewCorrection>
 struct Tvd {
-    static constexpr Geometry geometry = Geometry::Line;
     Gradients gradients;
     Limiter limiter{};
     Ratio ratio{};
     Skew skew{};
 
     template <class Visitor>
-    void visit_inputs(Visitor&& visit) const {
-        visit("gradient", gradients);
+    void visit_inputs(Visitor&& visit, StencilExtents extent) const {
+        visit("gradient", gradients, extent.base_cells, InputComponents::PerVariable);
     }
 
     template <class R, class S, class D>
@@ -102,7 +100,9 @@ struct Tvd {
         if (jump == R{0})
             return correction;
         const R r = ratio(dot_as<R>(gradient, side.span), jump);
-        return fraction * limiter(r) * jump + correction;
+
+        const R psi = limiter(r);
+        return fraction * psi * jump + Kokkos::min(R{1}, psi) * correction;
     }
 };
 

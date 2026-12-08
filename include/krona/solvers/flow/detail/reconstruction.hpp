@@ -1,5 +1,6 @@
 #pragma once
 
+#include <krona/numerics/reconstruction/mesh.hpp>
 #include <krona/numerics/reconstruction/reconstruction.hpp>
 #include <krona/transport/compressible/config.hpp>
 
@@ -37,17 +38,18 @@ struct SkewCorrection {
     }
 };
 
-/// @brief Dispatches the selected interior formula on the host before assembling convection.
+/// @brief Dispatches the selected interior trace on the host before assembling convection.
 template<class R, class Gradients, class Visitor>
-void with_high_order_formula(const ct::ReconstructionOptions& options, Gradients gradients, const Visitor& visit) {
+void with_high_order_trace(const ct::ReconstructionOptions& options, Gradients gradients, const Visitor& visit) {
     const SkewCorrection skew{options.skew_correction};
     switch (options.method) {
         case ct::ReconstructionMethod::Linear:
-            return visit(rec::Linear{gradients});
+            return visit(rec::Trace{rec::PointSides{}, rec::Linear{gradients}});
         case ct::ReconstructionMethod::MusclKappa:
-            return visit(rec::MusclKappa{gradients, static_cast<R>(options.kappa), skew});
+            return visit(rec::Trace{rec::LineSides{}, rec::MusclKappa{gradients, static_cast<R>(options.kappa), skew}});
         case ct::ReconstructionMethod::Tvd:
-            return visit(rec::Tvd{gradients, TvdLimiter{options.tvd_limiter}, rec::DarwishMoukalled{}, skew});
+            return visit(rec::Trace{rec::LineSides{},
+                rec::Tvd{gradients, TvdLimiter{options.tvd_limiter}, rec::DarwishMoukalled{}, skew}});
         case ct::ReconstructionMethod::FirstOrder:
             mpi::fatal("Steady flow: expected a high-order reconstruction");
     }

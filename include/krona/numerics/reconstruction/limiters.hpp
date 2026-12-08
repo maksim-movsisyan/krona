@@ -1,12 +1,14 @@
 #pragma once
 
 #include <krona/execution/types.hpp>
-#include <krona/numerics/reconstruction/types.hpp>
+#include <krona/numerics/reconstruction/limiter_types.hpp>
 
 namespace krona::numerics::reconstruction {
 
 // The ratio functions scale the line increment while evaluating a TVD trace.
 namespace tvd {
+
+/// @brief Limits the line slope by the smaller of the two adjacent slopes.
 struct Minmod {
     template <class R>
     KOKKOS_INLINE_FUNCTION R operator()(R r) const {
@@ -14,6 +16,7 @@ struct Minmod {
     }
 };
 
+/// @brief Uses the more compressive of the two minmod combinations.
 struct Superbee {
     template <class R>
     KOKKOS_INLINE_FUNCTION R operator()(R r) const {
@@ -21,6 +24,7 @@ struct Superbee {
     }
 };
 
+/// @brief Limits the centered slope using both one-sided slopes.
 struct MonotonizedCentral {
     template <class R>
     KOKKOS_INLINE_FUNCTION R operator()(R r) const {
@@ -28,6 +32,7 @@ struct MonotonizedCentral {
     }
 };
 
+/// @brief Uses the harmonic mean of positive one-sided slopes.
 struct VanLeer {
     template <class R>
     KOKKOS_INLINE_FUNCTION R operator()(R r) const {
@@ -37,6 +42,7 @@ struct VanLeer {
     }
 };
 
+/// @brief Blends positive one-sided slopes with a smooth ratio law.
 struct VanAlbada {
     template <class R>
     KOKKOS_INLINE_FUNCTION R operator()(R r) const {
@@ -50,12 +56,14 @@ struct VanAlbada {
     }
 };
 
+/// @brief Limits the biased third-order ratio law on a uniform line.
 struct Koren {
     template <class R>
     KOKKOS_INLINE_FUNCTION R operator()(R r) const {
         return Kokkos::max(R{0}, Kokkos::min(R{2}, Kokkos::min(R{2} * r, (R{1} + R{2} * r) / R{3})));
     }
 };
+
 } // namespace tvd
 
 /// @brief Scales an increment to stay within the sampled bounds at the requested point.

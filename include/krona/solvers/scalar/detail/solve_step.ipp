@@ -98,17 +98,16 @@ StepResult<Real> Solver<Exec, Real, Storage, Layout>::solve_updates(const Bounda
         const auto values = fields::pack(field_);
         const auto factors = fields::pack(factors_->view());
         
-        // Dispatch once per step. The selected type is fixed through all its outer updates.
-        detail::with_reconstruction<Real>(options_.reconstruction, gradients, [&](auto formula) {
-            const auto profiles = rec::face_profiles(*stencil_, values, formula, rec::Linear{gradients});
-            const auto reconstruction = cv::make_reconstruction(rec::limited(profiles, factors));
+        detail::with_reconstruction<Real>(options_.reconstruction, gradients, [&](auto inner) {
+            const auto traces = rec::FaceTraces{inner, rec::Trace{rec::PointSides{}, rec::Linear{gradients}}, *stencil_};
+            const auto reconstruction = cv::make_reconstruction(rec::limited(traces, factors), values);
 
             run(reconstruction, [&] {
                 if (limit == ts::CellLimiter::BarthJespersen) {
-                    rec::compute_limiters_async<Real>(exec_, profiles, factors);
+                    rec::compute_limiters_async<Real>(exec_, values, *cell_stencil_, rec::FaceChecks{traces}, factors);
                 } else if (limit == ts::CellLimiter::Venkatakrishnan) {
                     const auto epsilon = static_cast<Real>(options_.reconstruction.regularization);
-                    rec::compute_limiters_async<Real>(exec_, profiles, factors,
+                    rec::compute_limiters_async<Real>(exec_, values, *cell_stencil_, rec::FaceChecks{traces}, factors,
                         rec::Venkatakrishnan{rec::ConstantRegularization<Real>{epsilon}});
                 }
             });

@@ -189,9 +189,9 @@ void boundary_blocks(const Exec& exec, Grid& grid)
         for (std::size_t c = 0; c < 15; ++c)
             gradient_host(cell, c) = c == 0 ? S{1} / S{10} : (c == 12 ? S{1} / S{25} : S{0});
     krona::execution::complete(exec, [&] { Kokkos::deep_copy(exec, gradient.view().kokkos_view(), gradient_host); });
-    const rec::StencilData<Space, R> stencil(grid.storage.view(), grid.connectivity.view());
-    const auto reconstruction = eu::Reconstruction{rec::face_profiles(
-        stencil, fields.cell_primitives(grid), rec::Linear{rec::gradient_pack(gradient.view())})};
+    const rec::StencilData<Space, R> stencil(grid.storage.view());
+    const auto reconstruction = eu::Reconstruction{krona::test::mesh_traces(
+        stencil, rec::Linear{rec::gradient_pack(gradient.view())}), fields.cell_primitives(grid)};
 
     const auto fill = [&](R step) {
         auto p = fields.pressure.create_host_buffer();

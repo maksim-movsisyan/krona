@@ -1,18 +1,19 @@
 #pragma once
 
-#include <krona/numerics/reconstruction/face_profiles.hpp>
+#include <krona/numerics/reconstruction/face_traces.hpp>
 #include <krona/transport/scalar/convection/types.hpp>
 
 #include <type_traits>
 
 namespace krona::transport::scalar::convection {
 
-/// @brief Adapts a component of a face profile to deferred scalar upwind corrections.
-/// @tparam Profiles Typically numerics::reconstruction::FaceProfiles, which holds the stencil,
-/// cell values and the formulas for inner and boundary faces.
-template <class Profiles>
+/// @brief Adapts a component of the reconstructed traces to scalar upwind corrections.
+/// @tparam Traces Bound side providers and formulas for inner and boundary faces.
+/// @tparam Values Samples read by the trace formulas.
+template <class Traces, class Values>
 struct Reconstruction {
-    Profiles profiles;         ///< Prepared face formulas and the fields they read.
+    Traces traces;
+    Values values;
     std::size_t component = 0; ///< Index of the scalar being transported in the value pack.
 
     /// @brief Returns the increment on the upwind side chosen by the mass flux.
@@ -21,7 +22,10 @@ struct Reconstruction {
     /// @param from_owner True when the donor is the owner of the face.
     template <class Real>
     KOKKOS_INLINE_FUNCTION Real interior(const InteriorFaceContext<Real>& context, bool from_owner) const {
-        return profiles.template inner_increment<Real>(static_cast<std::size_t>(context.face), from_owner, component);
+        namespace rec = numerics::reconstruction;
+        const auto side = from_owner ? rec::FaceSide::Owner : rec::FaceSide::Neighbour;
+        return traces.template inner_increment<Real>(values, rec::FacePoint<>{static_cast<std::size_t>(context.face)},
+                                                     side, component);
     }
 
     /// @brief Returns the increment from the adjacent cell centre to an outflow face.
@@ -29,17 +33,20 @@ struct Reconstruction {
     /// @param context Boundary face for which to evaluate the increment.
     template <class Real>
     KOKKOS_INLINE_FUNCTION Real boundary(const boundary::FaceContext<Real>& context) const {
-        return profiles.template boundary_increment<Real>(static_cast<std::size_t>(context.face), component);
+        return traces.template boundary_increment<Real>(
+            values, numerics::reconstruction::FacePoint<>{static_cast<std::size_t>(context.face)}, component);
     }
 };
 
 /// @brief Selects the scalar component used by this transport operator.
-/// @tparam Profiles Bound formulas and sampled field.
-/// @param profiles Profiles to evaluate. Their arrays must stay alive through the kernel.
+/// @tparam Traces Bound formulas and side providers.
+/// @tparam Values Sampled field type.
+/// @param traces Traces to evaluate. Their arrays must stay alive through the kernel.
+/// @param values Samples in local cell order with any boundary entries required by the traces.
 /// @param component Index of this scalar in the value pack.
-template <class Profiles>
-auto make_reconstruction(Profiles profiles, std::size_t component = 0) {
-    return Reconstruction<Profiles>{profiles, component};
+template <class Traces, class Values>
+auto make_reconstruction(Traces traces, Values values, std::size_t component = 0) {
+    return Reconstruction<Traces, Values>{traces, values, component};
 }
 
 namespace detail {
@@ -56,18 +63,20 @@ void validate_reconstruction(const R&, std::size_t, bool) {}
 
 /// @brief Checks the component and the views needed by the face formulas before launch.
 /// @tparam Exec Execution space that will read the reconstruction inputs.
-/// @tparam Profiles Bound face formulas and their cell values.
+/// @tparam Traces Bound formulas and side providers.
+/// @tparam Values Sampled field type.
 /// @param reconstruction Adapter supplying the scalar's face increments.
 /// @param cells Number of owned and ghost cells expected by convection.
 /// @param with_boundary Whether to also check the boundary formula's inputs.
-template <class Exec, class Profiles>
-void validate_reconstruction(const Reconstruction<Profiles>& reconstruction, std::size_t cells,
+template <class Exec, class Traces, class Values>
+void validate_reconstruction(const Reconstruction<Traces, Values>& reconstruction, std::size_t cells,
                              bool with_boundary) {
-    using Values = decltype(reconstruction.profiles.values);
     mpi::require(reconstruction.component < Values::components,
                  "Scalar convection: invalid reconstruction component");
-    reconstruction.profiles.template validate<Exec>(
-        cells, cells, with_boundary, "Scalar convection: reconstruction input extent is too short");
+    mpi::require(reconstruction.values.size() >= cells, "Scalar convection: reconstruction input extent is too short");
+    reconstruction.traces.template validate_inner<Exec>(reconstruction.values);
+    if (with_boundary)
+        reconstruction.traces.template validate_boundary<Exec>(reconstruction.values);
 }
 
 } // namespace detail

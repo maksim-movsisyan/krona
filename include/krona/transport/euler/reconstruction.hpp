@@ -1,22 +1,24 @@
 #pragma once
 
-#include <krona/numerics/reconstruction/face_profiles.hpp>
+#include <krona/numerics/reconstruction/face_traces.hpp>
 #include <krona/numerics/reconstruction/schemes/polynomial.hpp>
 #include <krona/transport/detail/component_pack.hpp>
 
 namespace krona::transport::euler {
 
-/// @brief Adapts face profiles of p, u, v, w and T to the Euler flux operator.
-/// @tparam Profiles Bound formulas that can evaluate both traces and the physical-face interior trace.
-template <class Profiles>
+/// @brief Adapts face traces of p, u, v, w and T to the Euler flux operator.
+/// @tparam Traces Bound formulas and side providers for inner and boundary faces.
+/// @tparam Values Primitive samples read by the trace formulas.
+template <class Traces, class Values>
 struct Reconstruction {
-    Profiles profiles; ///< Bound cell primitives, stencil and formulas.
-    using inner_formula = decltype(Profiles::inner);
-    using boundary_formula = decltype(Profiles::boundary);
+    Traces traces;
+    Values primitives;
+    using inner_formula = decltype(Traces::inner.formula);
+    using boundary_formula = decltype(Traces::boundary.formula);
 
     /// @brief Returns the primitive pack shared by both formulas.
     [[nodiscard]] KOKKOS_INLINE_FUNCTION const auto& values() const {
-        return profiles.values;
+        return primitives;
     }
 
     /// @brief Evaluates both traces at the centroid of an inner face.
@@ -24,7 +26,7 @@ struct Reconstruction {
     /// @param f Local face index in the inner range.
     template <class Real>
     KOKKOS_INLINE_FUNCTION auto interior(std::size_t f) const {
-        return profiles.template inner_values<Real>(f);
+        return traces.template inner_values<Real>(primitives, numerics::reconstruction::FacePoint<>{f});
     }
 
     /// @brief Evaluates the owner's trace at an exterior boundary face centroid.
@@ -32,7 +34,7 @@ struct Reconstruction {
     /// @param f Local face index in the boundary range.
     template <class Real>
     KOKKOS_INLINE_FUNCTION auto boundary(std::size_t f) const {
-        return profiles.template boundary_values<Real>(f);
+        return traces.template boundary_values<Real>(primitives, numerics::reconstruction::FacePoint<>{f});
     }
 
     /// @brief Checks the primitive field and the sampled inputs of the requested formulas.
@@ -43,8 +45,15 @@ struct Reconstruction {
     template <class Exec>
     void validate(std::size_t cells, std::size_t extended, bool with_boundary) const {
         transport::detail::validate_pack<Exec, 5, false>(values(), with_boundary ? extended : cells);
-        profiles.template validate<Exec>(cells, with_boundary ? extended : cells, with_boundary,
-                                         "Euler: undersized reconstruction provider");
+        traces.template validate_inner<Exec>(primitives);
+        if (with_boundary)
+            traces.template validate_boundary<Exec>(primitives);
+    }
+
+    /// @brief Visits the fields read by the requested trace formulas.
+    template <class Visitor>
+    void visit_inputs(const Visitor& visit, bool with_boundary) const {
+        traces.visit_inputs(visit, with_boundary);
     }
 };
 

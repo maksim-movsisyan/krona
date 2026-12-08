@@ -11,7 +11,7 @@ Solver<Exec, Real, Properties, EOS, Storage>::Solver(
       conserved_(conserved), field_(primitives), eos_(eos), properties_(properties),
       euler_(eu::EulerPlan<Exec, Real>{host, mesh, connectivity, comm, exec},
              eu::Thermodynamics<EOS>{eos}, detail::make_numerical_flux<Real>(options_.flux, eos)),
-      stencil_(mesh, connectivity), assembly_(host, comm, exec), matrix_(assembly_.pattern(), 5),
+      stencil_(mesh), cell_stencil_(mesh, connectivity), assembly_(host, comm, exec), matrix_(assembly_.pattern(), 5),
       rhs_(matrix_.distribution()), increment_(matrix_.distribution()), linear_(matrix_, options_.linear),
       residual_("flow_solver/residual", static_cast<std::size_t>(mesh.sizes.n_own), fields::FieldLocation::OwnCell, exec),
       status_(exec), gradients_(gradients), field_halo_(mesh, halo_plan, comm, options_.field_tag, exec) {

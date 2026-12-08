@@ -1,78 +1,75 @@
 #pragma once
 
 #include <krona/execution/types.hpp>
-#include <krona/math/vector3.hpp>
 #include <krona/math/symmetric_tensor3.hpp>
+#include <krona/math/vector3.hpp>
+
 #include <cstddef>
 
 namespace krona::numerics::reconstruction {
 
-template <class Real = ComputeReal>
-using Vector = math::Vector3<Real>;
-
-template <class Real = ComputeReal>
-using SymmetricTensor = math::SymmetricTensor3<Real>;
-
-using math::dot;
+template <class Real = ComputeReal> using Vector = math::Vector3<Real>;
+template <class Real = ComputeReal> using SymmetricTensor = math::SymmetricTensor3<Real>;
 using math::dot_as;
 
-/// @brief Selects the side data a formula needs to evaluate one trace.
-enum class Geometry {
-    Cell,    ///< Base cell index.
-    Point,   ///< Cell index and displacement to the point.
-    Line,    ///< Point data plus the opposite sample, span and line fraction.
-    Explicit ///< Side supplied by the caller, for example a three-sample QUICK stencil.
+/// @brief Identifies the point where the caller needs a trace on a mesh face.
+/// @tparam Real Precision of the displacement from the face centroid.
+template <class Real = GeometryReal>
+struct FacePoint {
+    std::size_t face;       ///< Local mesh index of the face where the trace is evaluated.
+    Vector<Real> offset{};  ///< Displacement from the face centroid. Zero selects the centroid.
+    std::size_t slot = 0;   ///< Point index used by providers with data prepared per face point.
 };
 
-/// @brief One side of a face, oriented from the cell that supplies the reconstructed value.
-/// @tparam Real Scalar type of the displacements and line fraction.
-template <class Real = ComputeReal>
+/// @brief Selects a side of an inner face in mesh orientation.
+enum class FaceSide { Owner, Neighbour };
+
+/// @brief Names the base cell of a constant trace.
 struct CellSide {
-    std::size_t cell = 0;  ///< Cell whose value and derivatives define the profile.
-    std::size_t other = 0; ///< Opposite sample index for a line-based formula.
-    Vector<Real> offset{}; ///< From this cell centroid to the evaluation point.
-    Vector<Real> span{};   ///< From this cell centroid to the opposite sample.
-    Real fraction = -1;    ///< Position along span. A negative value requests orthogonal projection.
+    std::size_t cell;
 };
 
-/// @brief Views the same face point from the owner and neighbour.
-/// @tparam Real Scalar type of both cell-side geometries.
-template <class Real = ComputeReal>
-struct FaceGeometry {
-    CellSide<Real> left, right;
+/// @brief Locates an arbitrary evaluation point relative to its base cell.
+template <class Real = GeometryReal>
+struct PointSide {
+    std::size_t cell;
+    Vector<Real> offset;  ///< Displacement from the base cell centroid to the point.
 };
 
-/// @brief Forms oriented sides from the two offsets to the same point.
-/// @tparam Real Scalar type of the offsets and optional multiplier.
-/// @param owner Base cell for the left side.
-/// @param neighbour Base cell for the right side.
-/// @param owner_to_face Displacement from the owner centroid to the point.
-/// @param neighbour_to_face Displacement from the neighbour centroid to the point.
-/// @param owner_fraction Position on the owner-to-neighbour line, or a negative projection marker.
-template <class Real>
-KOKKOS_INLINE_FUNCTION auto face_geometry(std::size_t owner, std::size_t neighbour, Vector<Real> owner_to_face,
-                                          Vector<Real> neighbour_to_face, Real owner_fraction = Real{-1}) {
-    const auto span = owner_to_face - neighbour_to_face;
-    return FaceGeometry<Real>{{owner, neighbour, owner_to_face, span, owner_fraction},
-                              {neighbour, owner, neighbour_to_face, -span,
-                               owner_fraction < Real{0} ? Real{-1} : Real{1} - owner_fraction}};
-}
-
-/// @brief Reconstructed owner and neighbour values in input component order.
-/// @tparam Real Scalar type of the evaluated values.
-/// @tparam N Number of scalar components in each state.
-template <class Real, std::size_t N>
-struct FaceValues {
-    Kokkos::Array<Real, N> left{}, right{};
+/// @brief Describes a point and the oriented line used by MUSCL and TVD.
+template <class Real = GeometryReal>
+struct LineSide {
+    std::size_t cell;
+    std::size_t other;    ///< Value index of the opposite cell or boundary sample.
+    Vector<Real> offset;  ///< Displacement from the base cell centroid to the point.
+    Vector<Real> span;    ///< Displacement from the base centroid to the opposite sample.
+    Real fraction = -1;   ///< Position along span. A negative marker requests orthogonal projection.
 };
 
-/// @brief Holds two explicitly prepared side stencils.
-/// @tparam Left Stencil for the owner side.
-/// @tparam Right Stencil for the neighbour side.
+/// @brief Holds one object for the owner side and one for the neighbour side.
+/// @details The objects may be side descriptors or reconstructed states.
 template <class Left, class Right = Left>
-struct FaceStencil {
+struct SidePair {
     Left left;
     Right right;
 };
+
+/// @brief Upper bounds on the indices read by a stencil, expressed as required array lengths.
+/// @details Stay conservative for the covered faces and points. A cell limiter may narrow
+/// base_cells to its owned range, while value_entries continues to cover every other sample.
+struct StencilExtents {
+    std::size_t base_cells = 0;     ///< Covers the base cell indices used by this trace.
+    std::size_t value_entries = 0;  ///< Covers other samples, including ghost and physical-face values.
+};
+
+/// @brief Specifies how an input's component count is checked against the reconstructed field.
+enum class InputComponents {
+    Any,                  ///< Skip the component-count check for this input.
+    PerVariable,          ///< Require one input component per reconstructed variable.
+    SharedOrPerVariable,  ///< Allow one shared component or one per reconstructed variable.
+};
+
+/// @brief Default context for stencils that carry their own data.
+struct NoStencilData {};
 
 } // namespace krona::numerics::reconstruction

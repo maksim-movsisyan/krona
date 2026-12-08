@@ -1,5 +1,5 @@
 #pragma once
-#include <krona/numerics/reconstruction/types.hpp>
+#include <krona/numerics/reconstruction/limiter_types.hpp>
 #include <krona/numerics/riemann/hllc.hpp>
 #include <krona/transport/detail/component_pack.hpp>
 #include <krona/transport/detail/face_boundary.hpp>
@@ -301,7 +301,7 @@ private:
         transport::detail::validate_pack<Exec, 5, true>(output, owned);
         if (owned == 0) return;
         transport::detail::reject_exact_alias(reconstruction.values(), output);
-        reconstruction.profiles.visit_inputs([&](const char*, const auto& input, bool = false) {
+        reconstruction.visit_inputs([&](const char*, const auto& input, std::size_t, auto...) {
             if constexpr (requires { input.x; input.y; input.z; }) {
                 transport::detail::reject_exact_alias(input.x, output);
                 transport::detail::reject_exact_alias(input.y, output);
