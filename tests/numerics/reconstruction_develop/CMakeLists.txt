@@ -33,3 +33,5 @@ add_test(NAME numerics.reconstruction_develop.reject_short_stencil
 set_tests_properties(numerics.reconstruction_develop.reject_short_stencil PROPERTIES
     TIMEOUT 60 RUN_SERIAL TRUE LABELS "numerics;reconstruction_develop"
     ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
+
+add_subdirectory(quadratic)
