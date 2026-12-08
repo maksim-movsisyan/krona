@@ -5,11 +5,13 @@
 
 namespace krona::numerics::reconstruction_develop {
 
-/// @brief Uses face-neighbour and physical-face values as bounds, and face centroids as check points.
+/// @brief Provides sample indices and evaluation points for each owned cell.
+/// @details sample() returns the index of a face neighbour or a stored boundary-face value.
+/// point() identifies the face centroid and the side belonging to the cell. This is the first-ring mesh adapter. 
+//  Another adapter can supply wider bounds or
+/// return more than one FaceCheckPoint per incident face without changing the limiter kernel.
 /// incident_, offsets_ is CellFaces connectivity CSR.
 /// @tparam Space Memory space holding the mesh connectivity and the owned cell-to-face rows.
-/// @details This is the first-ring mesh adapter. Another adapter can supply wider bounds or
-/// return more than one FaceCheckPoint per incident face without changing the limiter kernel.
 template <class Space>
 class MeshCellStencil {
     template <class T>
@@ -52,9 +54,8 @@ public:
     /// @brief Returns the opposite cell or the physical-face sample in this row slot.
     KOKKOS_INLINE_FUNCTION std::size_t sample(std::size_t cell, std::size_t slot) const {
         const auto face = face_index(cell, slot);
-        if (face >= inner_)
-            return cells_ + (face - inner_);
-        const auto owner = static_cast<std::size_t>(owners_(face));
+        if (face >= inner_) return cells_ + (face - inner_);
+        const std::size_t owner = static_cast<std::size_t>(owners_(face));
         return owner == cell ? static_cast<std::size_t>(neighbours_(face)) : owner;
     }
 

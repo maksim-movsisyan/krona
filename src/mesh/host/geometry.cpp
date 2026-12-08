@@ -3,7 +3,10 @@
 #include <krona/mpi/context.hpp>
 #include <krona/mpi/error.hpp>
 
+#include "detail/cell_integration.hpp"
+
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -13,29 +16,13 @@
 namespace krona::mesh::host {
 namespace {
 
-/// @brief Stores temporary geometry in double precision independently of mesh storage.
-struct Vec3 {
-    double x = 0, y = 0, z = 0;
-};
-
-/// @brief Adds local vectors or centroid moments componentwise.
-[[nodiscard]] Vec3 operator+(Vec3 a, Vec3 b) noexcept { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-
-/// @brief Forms a displacement before geometric integration.
-[[nodiscard]] Vec3 operator-(Vec3 a, Vec3 b) noexcept { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-
-/// @brief Scales a local vector or geometric moment.
-[[nodiscard]] Vec3 operator*(Vec3 a, double scale) noexcept {
-    return {a.x * scale, a.y * scale, a.z * scale};
-}
-
-/// @brief Projects a displacement onto an oriented normal or area vector.
-[[nodiscard]] double dot(Vec3 a, Vec3 b) noexcept { return a.x * b.x + a.y * b.y + a.z * b.z; }
-
-/// @brief Computes an oriented cross product from local edge vectors.
-[[nodiscard]] Vec3 cross(Vec3 a, Vec3 b) noexcept {
-    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
+using geometry_detail::cross;
+using geometry_detail::dot;
+using geometry_detail::for_each_cell_triangle;
+using geometry_detail::point;
+using geometry_detail::positive;
+using geometry_detail::tetrahedron_volume;
+using geometry_detail::Vec3;
 
 /// @brief Computes a vector norm without squaring large or tiny components directly.
 [[nodiscard]] double norm(Vec3 a) noexcept { return std::hypot(a.x, a.y, a.z); }
@@ -43,17 +30,6 @@ struct Vec3 {
 /// @brief Rejects NaN and infinity in a computed centroid or normal.
 [[nodiscard]] bool finite(Vec3 a) noexcept {
     return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z);
-}
-
-/// @brief Accepts positive finite measures without a unit-dependent cutoff.
-[[nodiscard]] bool positive(double value) noexcept { return value > 0 && std::isfinite(value); }
-
-/// @brief Reads one coordinate triple into double arithmetic.
-[[nodiscard]] Vec3 point(const MeshPart& mesh, LocalIndex node) noexcept {
-    assert(node >= 0 && node < mesh.n_nodes);
-    const auto index = static_cast<std::size_t>(node);
-    return {static_cast<double>(mesh.node_x[index]), static_cast<double>(mesh.node_y[index]),
-            static_cast<double>(mesh.node_z[index])};
 }
 
 /// @brief Returns a cell's stable coordinate origin from its first node.
@@ -111,9 +87,8 @@ struct CellMetrics {
     Vec3 centre;
 };
 
-/// @brief Integrates signed tetrahedron volumes and moments around a local cell anchor.
+/// @brief Integrates signed tetrahedron volumes and first moments around a local cell anchor.
 [[nodiscard]] CellMetrics cell_metrics(CellType type, std::span<Vec3> points) noexcept {
-    // compute geometric cell center
     Vec3 anchor;
     for (const auto p : points)
         anchor = anchor + p;
@@ -123,37 +98,13 @@ struct CellMetrics {
     for (auto& p : points)
         p = p - anchor;
 
-    const auto ti = static_cast<std::size_t>(type);
-
     double volume = 0;
     Vec3 moment;
-
-    // loop over all cell faces
-    for (int facet = 0; facet < faces_per_type[ti]; ++facet) {
-        // get face vertices coordinates
-        const int count = face_nodes[ti][facet];
-        std::array<Vec3, 4> face;
-        for (int i = 0; i < count; ++i)
-            face[static_cast<std::size_t>(i)] = points[static_cast<std::size_t>(face_table[ti][facet][i])];
-
-        if (count == 3) {
-            // for triangle face area = 1/2 * cross product
-            const auto area = cross(face[1] - face[0], face[2] - face[0]) * 0.5;
-            const double v = dot(area, face[0]) / 3.0;
-            volume += v;
-            moment = moment + (face[0] + face[1] + face[2]) * (v * 0.25);
-        } else {
-            // The same vertex-mean fan defines quad surfaces in face_metrics().
-            const auto centre = (face[0] + face[1] + face[2] + face[3]) * 0.25;
-            for (std::size_t i = 0; i < 4; ++i) {
-                const auto a = face[i], b = face[(i + 1) % 4];
-                const auto area = cross(a - centre, b - centre) * 0.5;
-                const double v = dot(area, centre) / 3.0;
-                volume += v;
-                moment = moment + (centre + a + b) * (v * 0.25);
-            }
-        }
-    } // end loop over all cell faces
+    for_each_cell_triangle(type, points, [&](Vec3 a, Vec3 b, Vec3 c) {
+        const double v = tetrahedron_volume(a, b, c);
+        volume += v;
+        moment = moment + (a + b + c) * (v * 0.25);
+    });
     return {volume, positive(volume) ? anchor + moment * (1.0 / volume) : anchor};
 }
 

@@ -6,18 +6,25 @@
 
 namespace krona::mesh::host {
 
-/// @brief Computes each missing face metric from one shared centre-displacement calculation.
 void MeshAuxGeometry::add_geometry(const MeshPart& m, AuxGeomType requested) {
     const std::uint64_t bits = static_cast<std::uint64_t>(requested);
     if ((bits & ~static_cast<std::uint64_t>(AuxGeomType::All)) != 0) mpi::fatal("Unknown auxiliary geometry flag");
-    const auto pending = static_cast<AuxGeomType>(bits & ~static_cast<std::uint64_t>(active_mask) &
-                                                 static_cast<std::uint64_t>(AuxGeomType::AllFaces));
-    // Face-only construction cannot advertise an uncomputed wall-distance field.
+    const auto local_groups = AuxGeomType::AllFaces | AuxGeomType::CellSecondMoments;
+    const auto pending = static_cast<AuxGeomType>(bits & ~static_cast<std::uint64_t>(active_mask)) & local_groups;
     if (pending == AuxGeomType::None) return;
-    assert((active_mask & AuxGeomType::AllFaces) == AuxGeomType::None || n_faces == m.n_faces);
-    aux_detail::require_geometry(m);
+    assert(active_mask == AuxGeomType::None || (n_faces == m.n_faces && n_cells == m.n_cells));
+
+    const auto pending_faces = pending & AuxGeomType::AllFaces;
+    if (pending_faces != AuxGeomType::None)
+        aux_detail::require_geometry(m);
+    if (has_flag(pending, AuxGeomType::CellSecondMoments))
+        cell_second_moments = aux_detail::build_cell_second_moments(m);
     n_faces = m.n_faces;
     n_cells = m.n_cells;
+    if (pending_faces == AuxGeomType::None) {
+        active_mask = active_mask | pending;
+        return;
+    }
     const std::size_t count = static_cast<std::size_t>(n_faces);
     const bool distance = has_flag(pending, AuxGeomType::FaceCellDistance);
     const bool vector = has_flag(pending, AuxGeomType::FaceCellDistanceVector);
@@ -111,7 +118,7 @@ void MeshAuxGeometry::add_geometry(const MeshPart& m, AuxGeomType requested) {
     active_mask = active_mask | pending;
 }
 
-/// @brief Creates an empty metric cache and fills requested local face arrays.
+/// @brief Creates an empty metric cache and fills requested local arrays.
 MeshAuxGeometry build_aux_geometry(const MeshPart& m, AuxGeomType mask) {
     MeshAuxGeometry result;
     result.add_geometry(m, mask);

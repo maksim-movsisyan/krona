@@ -75,7 +75,8 @@ template <MeshData Data = MeshData::All, AuxConnType Connectivity = AuxConnType:
     const std::size_t own_nodes = static_cast<std::size_t>(mesh.sizes.n_nodes_own);
 
     // These reductions check individual entities and the face links used by later checks.
-    if constexpr (has(Data, MeshData::CellGeometry) || has(Geometry, AuxGeomType::WallDistance))
+    if constexpr (has(Data, MeshData::CellGeometry) || has(Geometry, AuxGeomType::WallDistance) ||
+                  has(Geometry, AuxGeomType::CellSecondMoments))
         result.cells = detail::reduce("mesh/validate_cells", exec, cells,
                                       ValidateCells<Data, Geometry, Space>{mesh, geom});
     if constexpr (has(Data, MeshData::FaceCells) || has(Data, MeshData::FaceGeometry) ||

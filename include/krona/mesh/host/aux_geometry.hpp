@@ -58,7 +58,10 @@ struct MeshAuxGeometry {
     // Owned+ghost cells; approximate graph distance.
     std::vector<GeometryReal> cell_wall_dist;
 
-    /// @brief Computes missing face metrics locally in one pass; only requested arrays are allocated.
+    /// @brief Central second moments in local cell order, including available ghost cells.
+    std::vector<CellSecondMoment> cell_second_moments;
+
+    /// @brief Computes missing local face metrics and cell moments, allocating only requested groups.
     /// WallDistance is handled only by the separate collective call and is never marked ready here.
     void add_geometry(const MeshPart& mesh, AuxGeomType requested);
 
@@ -101,6 +104,8 @@ struct MeshAuxGeometry {
     }
     /// @brief Reports availability of the collective graph wall-distance field.
     [[nodiscard]] bool has_wall_dist() const noexcept { return has(AuxGeomType::WallDistance); }
+    /// @brief Reports availability of volume moments about the stored centroids.
+    [[nodiscard]] bool has_cell_second_moments() const noexcept { return has(AuxGeomType::CellSecondMoments); }
 
     /// @brief Releases cached metrics before recomputation after motion or topology changes.
     void clear() noexcept {
@@ -109,10 +114,11 @@ struct MeshAuxGeometry {
     }
 };
 
-/// @brief Builds requested face metrics locally; wall distance needs its explicit collective call.
+/// @brief Builds requested local face and cell metrics. Wall distance uses its collective call.
 [[nodiscard]] MeshAuxGeometry build_aux_geometry(const MeshPart& mesh, AuxGeomType mask);
 
-// Requires valid topology, grouped faces and complete, synchronized owned/ghost geometry.
+// Face metrics require grouped faces and synchronized geometry.
+// Cell moments require complete node coordinates, cell nodes and centroids for the stored cells.
 // Add calls cache an unchanged snapshot: clear after motion, geometry changes or reordering.
 // Wall distance is a graph-path approximation seeded by owner-to-wall-face-centroid distance,
 // not an exact nearest-surface query. NodeNeighbors is incomplete without an expanded node halo.

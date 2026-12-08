@@ -50,7 +50,7 @@ struct AuxConnectivityArrays {
     }
 };
 
-/// @brief Groups optional face metrics and cell wall-distance descriptors.
+/// @brief Groups optional face and cell metrics.
 /// @tparam Space Kokkos memory space of the geometry arrays.
 /// @tparam Owning True for managed buffers, false for borrowed read-only views.
 template <class Space, bool Owning>
@@ -73,6 +73,7 @@ struct AuxGeometryArrays {
     MeshArray<GeometryReal, Space, Owning> face_normal_dist_inv;
     MeshArray<GeometryReal, Space, Owning> face_area_over_normal_dist;
     MeshArray<GeometryReal, Space, Owning> cell_wall_dist;
+    MeshArray<CellSecondMoment, Space, Owning> cell_second_moments; ///< Owned and ghost cells in mesh order.
 
     /// @brief Reports whether every requested data group is ready.
     KOKKOS_INLINE_FUNCTION bool has(AuxGeomType flags) const noexcept {
@@ -113,6 +114,10 @@ struct AuxGeometryArrays {
     }
     /// @brief Reports availability of the collective graph wall-distance field.
     KOKKOS_INLINE_FUNCTION bool has_wall_dist() const noexcept { return has(AuxGeomType::WallDistance); }
+    /// @brief Reports availability of the volume-averaged cell moments.
+    KOKKOS_INLINE_FUNCTION bool has_cell_second_moments() const noexcept {
+        return has(AuxGeomType::CellSecondMoments);
+    }
 };
 
 } // namespace detail

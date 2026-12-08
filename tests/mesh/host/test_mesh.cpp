@@ -365,7 +365,18 @@ void auxiliary_connectivity(mpi::CommView comm) {
 void auxiliary_geometry(mpi::CommView comm) {
     const auto part = fixture::prepared_chain(comm);
     auto aux = host::build_aux_geometry(part, AuxGeomType::All);
-    check(!aux.has_wall_dist(), "Local face construction does not advertise collective wall distance");
+    check(!aux.has_wall_dist(), "Local geometry construction does not advertise collective wall distance");
+    check(aux.has_cell_second_moments(), "Auxiliary cell moments are ready");
+    equal(aux.cell_second_moments.size(), static_cast<std::size_t>(part.n_cells),
+          "Cell moments cover owned and ghost cells");
+    for (const auto& m : aux.cell_second_moments) {
+        close(m.xx, 1.0 / 12.0, "Unit cell x variance");
+        close(m.yy, 1.0 / 12.0, "Unit cell y variance");
+        close(m.zz, 1.0 / 12.0, "Unit cell z variance");
+        close(m.xy, 0, "Unit cell xy covariance");
+        close(m.xz, 0, "Unit cell xz covariance");
+        close(m.yz, 0, "Unit cell yz covariance");
+    }
     for (std::size_t f = 0; f < part.face_owner.size(); ++f) {
         const bool interior = f < static_cast<std::size_t>(part.n_inner_faces);
         const double distance = interior ? 1 : 0.5;
@@ -384,7 +395,8 @@ void auxiliary_geometry(mpi::CommView comm) {
     }
     aux.clear();
     aux.add_geometry(part, AuxGeomType::FaceNormalDistanceInv);
-    check(aux.has_face_normal_dist_inv() && aux.face_cell_dist.empty() && aux.face_normal_dist.empty(),
+    check(aux.has_face_normal_dist_inv() && aux.face_cell_dist.empty() && aux.face_normal_dist.empty() &&
+              !aux.has_cell_second_moments() && aux.cell_second_moments.empty(),
           "Requesting a derived metric allocates only its explicit output");
 }
 

@@ -226,6 +226,11 @@ public:
                                                         source.cell_wall_dist, "mesh/aux/cell_wall_dist",
                                                         exec);
                 }
+                if (has(requested, AuxGeomType::CellSecondMoments)) {
+                    detail::ArrayTransfer<Exec>::attach(view_.cell_second_moments, buffers_.cell_second_moments,
+                                                        source.cell_second_moments, "mesh/aux/cell_second_moments",
+                                                        exec);
+                }
                 detail::ArrayTransfer<Exec>::finish(exec);
             } catch (...) {
                 // Drain queued copies before owned buffers are released during unwinding.
@@ -302,6 +307,9 @@ private:
         }
         if (has(requested, AuxGeomType::WallDistance)) {
             mpi::require_size(source.cell_wall_dist, cells, "cell_wall_dist");
+        }
+        if (has(requested, AuxGeomType::CellSecondMoments)) {
+            mpi::require_size(source.cell_second_moments, cells, "cell_second_moments");
         }
     }
 };

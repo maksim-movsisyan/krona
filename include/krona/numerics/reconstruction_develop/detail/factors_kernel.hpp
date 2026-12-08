@@ -66,7 +66,7 @@ struct LimitPoint {
 /// @brief Computes and stores the reconstruction limiter factors for one cell per call.
 /// @tparam Real Floating-point type used to compute bounds and factors.
 /// @tparam Values Readable values for every base cell and sampled entry.
-/// @tparam Stencil Owned rows that supply bounds and the independent list of check points.
+/// @tparam Stencil Owned rows that supply bounds and the independent list of check points (e.g MeshCellStencil from mesh/cell_stencil.hhpp)
 /// @tparam Checks Maps each check point to the unlimited formula and side descriptor.
 /// @tparam Output Writable field or pack where the factors are stored by cell and component.
 /// @tparam Limiter Rule, such as BarthJespersen, that uses the bounds and a proposed correction

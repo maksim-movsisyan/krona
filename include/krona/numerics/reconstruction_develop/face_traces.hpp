@@ -5,7 +5,7 @@
 
 namespace krona::numerics::reconstruction_develop {
 
-/// @brief Binds a reconstruction formula to the source of its side descriptors.
+/// @brief Binds a reconstruction formula to the source of its side descriptors (e.g CellCides, PointCides, LineSides from mesh/sides.hpp)
 /// @tparam Sides Provider of the descriptors consumed by Formula. Inner and boundary providers can differ.
 /// @tparam Formula Reconstruction scheme type, such as FirstOrder or Linear<Gradients>.
 template <class Sides, class Formula>

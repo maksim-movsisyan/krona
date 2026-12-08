@@ -30,7 +30,7 @@ enum class AuxConnType : std::uint64_t {
     return (mask & flag) == flag;
 }
 
-/// @brief Selects independently cached face metrics and collective wall distance.
+/// @brief Selects independently cached face and cell metrics.
 enum class AuxGeomType : std::uint64_t {
     None = std::uint64_t{0},
     FaceCellDistance = std::uint64_t{1} << 0,
@@ -42,8 +42,9 @@ enum class AuxGeomType : std::uint64_t {
     FaceNormalDistanceInv = std::uint64_t{1} << 6,
     FaceAreaOverNormalDistance = std::uint64_t{1} << 7,
     WallDistance = std::uint64_t{1} << 8,
+    CellSecondMoments = std::uint64_t{1} << 9,
     AllFaces = (std::uint64_t{1} << 8) - std::uint64_t{1},
-    All = (std::uint64_t{1} << 9) - std::uint64_t{1},
+    All = (std::uint64_t{1} << 10) - std::uint64_t{1},
 };
 
 /// @brief Combines requested auxiliary geometry flags.

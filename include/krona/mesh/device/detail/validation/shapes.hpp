@@ -58,7 +58,7 @@ std::size_t check_shapes(MeshView<Space> mesh, AuxConnectivityView<Space> conn, 
     if constexpr ((static_cast<std::uint64_t>(Geometry) &
                    static_cast<std::uint64_t>(AuxGeomType::AllFaces)) != 0)
         check(geom.n_faces == mesh.sizes.n_faces && mesh.sizes.faces_grouped);
-    if constexpr (has(Geometry, AuxGeomType::WallDistance))
+    if constexpr (has(Geometry, AuxGeomType::WallDistance) || has(Geometry, AuxGeomType::CellSecondMoments))
         check(geom.n_cells == mesh.sizes.n_cells);
 
     // Base arrays cover all local entities, including ghosts when present.
@@ -139,6 +139,8 @@ std::size_t check_shapes(MeshView<Space> mesh, AuxConnectivityView<Space> conn, 
     }
     if constexpr (has(Geometry, AuxGeomType::WallDistance))
         check(shape(geom.cell_wall_dist, cells));
+    if constexpr (has(Geometry, AuxGeomType::CellSecondMoments))
+        check(shape(geom.cell_second_moments, cells));
 
     return bad;
 }
