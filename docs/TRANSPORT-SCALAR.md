@@ -33,7 +33,7 @@ The [diffusion](../examples/transport/scalar/diffusion/README.md) and [Gaussian 
 | Option | Effect |
 | --- | --- |
 | `--field <name>` | Selects a scalar from both TOML files. Default `phi`. |
-| `--case <name>` | Selects the C++ setup for `custom`, `diffusion`, or `gaussian`. Default `custom`. |
+| `--case <name>` | Selects the C++ setup for `custom`, `diffusion`, `gaussian`, or `smooth_advection`. Default `custom`. |
 | `--vtu <dir>` | Overrides the output directory from TOML. |
 | `-v`, `--verbose` | Prints rank-zero run summaries. |
 | `-vv` | Also prints linear iteration counts and accepted steps. |
@@ -98,7 +98,7 @@ every = 10
 | `numerics.gradient` | `method` | `least_squares_face` (default), `green_gauss_cell`, `green_gauss_face`, or `none`. |
 | `numerics.gradient` | `interpolation` | `arithmetic` (default) or `auxiliary_weights` for Green–Gauss interior-face values. |
 | `numerics.gradient` | `pivot_tolerance` | `1e-12`. Least-squares stencil tolerance in `(0, 1)`. |
-| `numerics.reconstruction` | `method` | `upwind` (default), `linear` (second-order upwind), `muscl_kappa`, or `tvd`. |
+| `numerics.reconstruction` | `method` | `upwind` (default), `linear` (second-order upwind), `muscl_kappa`, `tvd`, or `quadratic`. |
 | `numerics.reconstruction` | `kappa` | `1/3` by default. A number in `[-1, 1]` for `muscl_kappa`. |
 | `numerics.reconstruction` | `tvd_limiter` | `van_leer` (default), `minmod`, `superbee`, `monotonized_central`, `van_albada`, or `koren`. Applies to `tvd`. |
 | `numerics.reconstruction` | `skew_correction` | `true`. Moves the MUSCL/TVD line estimate to the face centroid using the base cell gradient. TVD scales this term by the slope limiter, capped at one, when the jump is nonzero. |
@@ -107,9 +107,9 @@ every = 10
 | `numerics.diffusion` | `nonorthogonal_correction` | `false`. Adds an explicit correction based on face gradients. Requires diffusion. |
 | `numerics.diffusion` | `require_orthogonal`, `orthogonality_tolerance` | Orthogonality is required by default when the correction is disabled. The tolerance defaults to `1e-6` and must lie in `[0, 1)`. |
 
-High-order convection and corrected diffusion both require a gradient method other than `none`. The default least-squares method needs a nondegenerate 3D stencil. MUSCL and TVD use a one-sided linear trace at outflow with the selected cell factor.
+Linear, MUSCL, TVD and corrected diffusion require a gradient method other than `none`. The default least-squares method needs a nondegenerate 3D stencil. MUSCL and TVD use a one-sided linear trace at outflow with the selected cell factor. Quadratic fits its own derivatives from cell averages and uses the fitted polynomial at outflow.
 
-For direct C++ assembly, see the [convection reconstruction example](TRANSPORT-SCALAR-CONVECTION.md#8-reconstruction). QUICK and quadratic are library schemes. Use [prepared QUICK weights](NUMERICS-RECONSTRUCTION.md#5-prepare-quick-weights) or [quadratic derivatives and moments](NUMERICS-RECONSTRUCTION.md#4-fit-a-quadratic) when binding your own traces.
+For a transient convergence example with quadratic reconstruction, see [smooth advection](../examples/transport/scalar/smooth_advection/README.md). For direct C++ assembly, see the [convection reconstruction example](TRANSPORT-SCALAR-CONVECTION.md#8-reconstruction) and [prepared QUICK weights](NUMERICS-RECONSTRUCTION.md#5-prepare-quick-weights).
 
 ### Linear solver and outer iterations
 
@@ -171,7 +171,7 @@ if (problem == Case::custom) {
 }
 ```
 
-The custom case starts with zero scalar and zero velocity by default. The `diffusion` and `gaussian` cases provide complete C++ setups for the bundled examples. Their analytical comparisons use source-free transient solutions.
+The custom case starts with zero scalar and zero velocity by default. The `diffusion`, `gaussian` and `smooth_advection` cases provide complete C++ setups for the bundled source-free transient examples. The `smooth_advection` case initializes and compares exact cell averages on axis-aligned hexahedra.
 
 ### Volume source
 

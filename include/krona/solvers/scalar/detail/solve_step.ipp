@@ -41,7 +41,7 @@ void Solver<Exec, Real, Storage, Layout>::assemble(const Boundary& boundary, con
     sources_.add_async(target.rhs, status_, source);
 
     (void)status_.check();
-    if (gradient_) Kokkos::deep_copy(exec_, base_rhs_, target.rhs);
+    if (gradient_halo_) Kokkos::deep_copy(exec_, base_rhs_, target.rhs);
     matrix_.commit();
     rhs_.commit();
 }
@@ -52,14 +52,15 @@ StepResult<Real> Solver<Exec, Real, Storage, Layout>::solve_updates(const Bounda
                                                                     const Law& law, Real time) {
     StepResult<Real> result{time, {}};
     result.linear_iterations.reserve(static_cast<std::size_t>(options_.outer.iterations));
-    if (!gradient_) {
+    if (!gradient_halo_) {
         for (int outer = 0; outer < options_.outer.iterations; ++outer)
             result.linear_iterations.push_back(solve_linear_update());
         return result;
     }
 
-    const auto gradients = rec::gradient_pack(gradients_->view());
-    const auto correction = gr::GradientCorrection{gr::cell_gradients(gradients_->view())};
+    using Correction = decltype(gr::GradientCorrection{gr::cell_gradients(gradients_->view())});
+    const auto correction = gradients_ ? Correction{gr::cell_gradients(gradients_->view())} : Correction{};
+    const auto values = fields::pack(field_);
     const auto limit = options_.reconstruction.cell_limiter;
     boundary_status_.begin_async();
     status_.begin_async();
@@ -76,12 +77,14 @@ StepResult<Real> Solver<Exec, Real, Storage, Layout>::solve_updates(const Bounda
 
             // Physical face slots supply gradient samples and limiter bounds.
             if (options_.nonorthogonal_correction) fill_boundary(correction);
-            else fill_boundary(gr::NoCorrection{});
+            else if (gradient_ || cell_stencil_) fill_boundary(gr::NoCorrection{});
 
-            gradient_->apply_async(field_, gradients_->view());
-            if (limit != ts::CellLimiter::None && options_.nonorthogonal_correction) fill_boundary(correction);
+            if (gradient_) gradient_->apply_async(field_, gradients_->view());
+            if (quadratic_) quadratic_->fit_async(exec_, values);
+            if (cell_stencil_ && options_.nonorthogonal_correction) fill_boundary(correction);
             prepare_factors();
             gradient_halo_->exchange();
+            if (quadratic_) quadratic_->unpack_ghosts_async(exec_);
 
             const auto rhs = Kokkos::subview(rhs_.overwrite(exec_), Kokkos::ALL(), 0);
             Kokkos::deep_copy(exec_, rhs, base_rhs_);
@@ -95,11 +98,10 @@ StepResult<Real> Solver<Exec, Real, Storage, Layout>::solve_updates(const Bounda
     };
 
     if (stencil_) {
-        const auto values = fields::pack(field_);
         const auto factors = fields::pack(factors_->view());
-        
-        detail::with_reconstruction<Real>(options_.reconstruction, gradients, [&](auto inner) {
-            const auto traces = rec::FaceTraces{inner, rec::Trace{rec::PointSides{}, rec::Linear{gradients}}, *stencil_};
+
+        const auto with_traces = [&](const auto& inner, const auto& boundary_trace) {
+            const auto traces = rec::FaceTraces{inner, boundary_trace, *stencil_};
             const auto reconstruction = cv::make_reconstruction(rec::limited(traces, factors), values);
 
             run(reconstruction, [&] {
@@ -111,7 +113,16 @@ StepResult<Real> Solver<Exec, Real, Storage, Layout>::solve_updates(const Bounda
                         rec::Venkatakrishnan{rec::ConstantRegularization<Real>{epsilon}});
                 }
             });
-        });
+        };
+        if (quadratic_) {
+            const auto trace = rec::Trace{rec::PointSides{}, quadratic_->formula()};
+            with_traces(trace, trace);
+        } else {
+            const auto gradients = rec::gradient_pack(gradients_->view());
+            const auto boundary_trace = rec::Trace{rec::PointSides{}, rec::Linear{gradients}};
+            detail::with_reconstruction<Real>(options_.reconstruction, gradients,
+                [&](auto inner) { with_traces(inner, boundary_trace); });
+        }
     } else {
         run(cv::NoReconstruction{}, [] {});
     }

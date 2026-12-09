@@ -11,7 +11,7 @@
 namespace krona::transport::scalar {
 
 /// @brief Selects how convection reconstructs the scalar at a face.
-enum class ReconstructionMethod { Upwind, Linear, MusclKappa, Tvd };
+enum class ReconstructionMethod { Upwind, Linear, MusclKappa, Tvd, Quadratic };
 
 /// @brief Chooses the slope-ratio limiter for TVD reconstruction.
 enum class RatioLimiter { Minmod, Superbee, MonotonizedCentral, VanLeer, VanAlbada, Koren };
@@ -76,9 +76,16 @@ struct Configuration {
     LinearOptions linear;                               ///< Linear solver and preconditioner settings.
     OutputOptions output;                               ///< Snapshot destination and frequency.
 
-    /// @brief Reports whether convection reconstruction or diffusion correction needs cell gradients.
-    [[nodiscard]] bool needs_gradients() const noexcept
-    { return nonorthogonal_correction || (convection_enabled && reconstruction.method != ReconstructionMethod::Upwind); }
+    /// @brief Reports whether the standalone gradient operator is needed.
+    [[nodiscard]] bool needs_gradients() const noexcept {
+        return nonorthogonal_correction || (convection_enabled && reconstruction.method != ReconstructionMethod::Upwind &&
+                                            reconstruction.method != ReconstructionMethod::Quadratic);
+    }
+
+    /// @brief Reports whether the scalar field needs physical-face slots.
+    [[nodiscard]] bool needs_boundary_samples() const noexcept {
+        return needs_gradients() || (convection_enabled && reconstruction.cell_limiter != CellLimiter::None);
+    }
 };
 
 /// @brief Parses the selected field only; other fields and application tables are untouched.

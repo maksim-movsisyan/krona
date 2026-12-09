@@ -1,0 +1,23 @@
+[scalars.phi.physics]
+density = 1.0
+convection = true
+diffusion = false
+
+[scalars.phi.time]
+scheme = "bdf2"
+dt = 0.00125
+steps = 100
+
+[scalars.phi.numerics.gradient]
+method = "none"
+
+[scalars.phi.numerics.reconstruction]
+method = "quadratic"
+cell_limiter = "none"
+
+[scalars.phi.outer_iteration]
+iterations = 3
+
+[scalars.phi.output]
+directory = "out/smooth_advection/vtk"
+every = 10

@@ -42,7 +42,8 @@ void read_numerics(Configuration& c, const toml::table& n, const toml_config::To
     using CL = CellLimiter;
     auto& options = c.reconstruction;
     options.method = reader.choice<RM>(r, "method", "upwind", {
-        {"upwind", RM::Upwind}, {"linear", RM::Linear}, {"muscl_kappa", RM::MusclKappa}, {"tvd", RM::Tvd}});
+        {"upwind", RM::Upwind}, {"linear", RM::Linear}, {"muscl_kappa", RM::MusclKappa},
+        {"tvd", RM::Tvd}, {"quadratic", RM::Quadratic}});
     options.tvd_limiter = reader.choice<RL>(r, "tvd_limiter", "van_leer", {
         {"minmod", RL::Minmod}, {"superbee", RL::Superbee}, {"monotonized_central", RL::MonotonizedCentral},
         {"van_leer", RL::VanLeer}, {"van_albada", RL::VanAlbada}, {"koren", RL::Koren}});

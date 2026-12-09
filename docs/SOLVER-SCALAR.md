@@ -15,7 +15,7 @@ For command-line usage, TOML settings, and example cases, see the [scalar transp
 
 The solver owns the CSR matrix, RHS, linear solver, halo exchanges, gradient and limiter workspace, and accepted time levels. It updates a borrowed, writable scalar `FieldView`. The caller can allocate this field with `FieldsManager` or a standalone `FieldStorage`. Keep the field allocation, mesh data and partition communicator alive for the life of the solver. Initialize the owned values before the first solve.
 
-The field contains owned cells followed by MPI ghosts. If `options.needs_gradients()` is true, append one slot per physical boundary face. This applies to higher-order convection and nonorthogonal diffusion correction. The solver refreshes ghost values and boundary samples before computing gradients. On return from a solve, the owned values are ready. Ghosts and boundary samples may still reflect an earlier iterate.
+The field contains owned cells followed by MPI ghosts. Append one slot per physical boundary face when `options.needs_gradients()` is true or convection uses a cell limiter. The solver refreshes ghost values and requested boundary samples during the outer iterations. On return from a solve, the owned values are ready. Ghosts and boundary samples may still reflect an earlier iterate.
 
 Construct the solver with the host partition, matching device mesh and cell-to-face incidence, auxiliary geometry view and halo plan. When gradients are needed, attach the metrics selected by `numerics::gradient::requirements()`. Diffusion can compute face normal distances and area-to-distance ratios from the mesh or reuse cached values. The same applies to the face interpolation weights and nonorthogonality vectors used by its correction.
 
@@ -75,6 +75,8 @@ Here $M=\rho V$ is the integrated cell mass and the time weights $w_j$ include t
 ### 2. Update the explicit corrections
 
 When the selected schemes need gradients, each outer pass exchanges the current scalar ghosts, fills the physical boundary samples, and computes owned gradients. Corrected diffusion uses the available gradients when first filling those samples. The gradient workspace starts at zero. If cell limiting and corrected diffusion are both active, the solver refreshes the boundary samples with the new gradients before computing limiter factors. It then exchanges the gradients and active factors across MPI interfaces.
+
+Quadratic convection builds its fitting weights once from the host mesh's centroids, cell moments and face neighbours. Each outer pass fits the owned polynomials after the scalar halo exchange and publishes their gradients and Hessians to the ghost cells. `quadratic_degree_counts()` reports the local owned-cell counts for the constant, linear and quadratic fits.
 
 The solver restores the base RHS, adds the selected higher-order convection and nonorthogonal diffusion corrections, and reuses the base matrix. With first-order convection and uncorrected diffusion, all outer passes use the same assembled linear system.
 

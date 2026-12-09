@@ -15,6 +15,8 @@
 #include <krona/toml_config/file.hpp>
 #include <krona/transport/diffusion/isotropic.hpp>
 
+#include "../krona.hpp"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -92,7 +94,8 @@ linalg::SolverOptions solver_options(const ts::LinearOptions& input) {
 /// @brief Copies the owned field for output or final analytic error diagnostics.
 template<class Field>
 void report_solution(const Options& options, const ts::Configuration& config, const mesh::host::MeshPart& host,
-                     Field owned_field, Real time, const std::filesystem::path& directory,
+                     Field owned_field, std::span<const std::array<double, 2>> intervals,
+                     Real time, const std::filesystem::path& directory,
                      bool final_step, mpi::CommView comm) {
     const bool exact_available = has_analytic_solution(options.problem);
     if (directory.empty() && !(exact_available && final_step)) return;
@@ -111,9 +114,11 @@ void report_solution(const Options& options, const ts::Configuration& config, co
         error.resize(count);
         double squared = 0, volume = 0, maximum = 0;
         for (std::size_t i = 0; i < count; ++i) {
-            exact[i] = analytic_solution(options.problem, static_cast<double>(host.cell_centroid_x[i]),
-                static_cast<double>(host.cell_centroid_y[i]), static_cast<double>(host.cell_centroid_z[i]),
-                static_cast<double>(time), diffusivity);
+            exact[i] = options.problem == Case::smooth_advection
+                ? smooth_advection_average(intervals[i][0], intervals[i][1], static_cast<double>(time))
+                : analytic_solution(options.problem, static_cast<double>(host.cell_centroid_x[i]),
+                    static_cast<double>(host.cell_centroid_y[i]), static_cast<double>(host.cell_centroid_z[i]),
+                    static_cast<double>(time), diffusivity);
             error[i] = static_cast<double>(values(i))-exact[i];
             const double cell_volume = static_cast<double>(host.cell_volume[i]);
             if (final_step) {
@@ -163,14 +168,24 @@ int solve(const Options& options, mpi::CommView comm) {
                      "Scalar transport: diffusion case requires diffusion only");
         mpi::require(options.problem != Case::gaussian || config.convection_enabled,
                      "Scalar transport: gaussian case requires convection");
+        mpi::require(options.problem != Case::smooth_advection ||
+                         (config.convection_enabled && !config.diffusion_enabled),
+                     "Scalar transport: smooth_advection requires convection only");
     }
 
     const Exec exec;
     const auto host = io::solver_mesh::import_mesh_hdf5(options.mesh, comm);
     mpi::require(host.n_cells_g > 0, "Scalar transport: solver mesh must contain cells");
-    if (verbose)
-        std::fprintf(stderr, "KRONA scalar_transport: field=%s cells=%llu ranks=%d backend=%s\n",
-            config.field.c_str(), static_cast<unsigned long long>(host.n_cells_g), comm.size(), Exec::name());
+    if (verbose) {
+        std::fwrite(krona::banner::banner.data(), 1, krona::banner::banner.size(), stderr);
+        std::fprintf(stderr,
+                    "scalar_transport: field=%s cells=%llu ranks=%d backend=%s\n",
+                    config.field.c_str(),
+                    static_cast<unsigned long long>(host.n_cells_g),
+                    comm.size(),
+                    Exec::name());
+    }
+
 
     // Attach only the additional face metrics used by the selected operators.
     using mesh::AuxConnType;
@@ -200,19 +215,28 @@ int solve(const Options& options, mpi::CommView comm) {
     const auto law = transport::IsotropicDiffusion{transport::UniformCoefficient<Real>{diffusion_coefficient}};
     const auto flux = make_mass_flux(options.problem, density, boundary.catalog());
 
-    const auto field_size = gradients_needed ? boundary.required_field_size() : cells;
-    const auto location = gradients_needed ? fields::FieldLocation::CellExtnd : fields::FieldLocation::Cell;
+    const auto field_size = config.needs_boundary_samples() ? boundary.required_field_size() : cells;
+    const auto location = config.needs_boundary_samples() ? fields::FieldLocation::CellExtnd : fields::FieldLocation::Cell;
     fields::FieldStorage<StorageReal, 1, Exec> phi(config.field, field_size, location, exec);
     
     const auto q = phi.view().component(0);
     const auto q_owned = Kokkos::subview(q, std::pair<std::size_t, std::size_t>{0, owned});
     const auto problem = options.problem;
-    Kokkos::parallel_for("scalar_transport/initial_field", Policy(exec, 0, owned), KOKKOS_LAMBDA(std::size_t i) {
-        q(i) = static_cast<StorageReal>(initial_field(problem, 
-                                                    static_cast<Real>(m.geometry.cell_centroid_x(i)),
-                                                    static_cast<Real>(m.geometry.cell_centroid_y(i)),
-                                                    static_cast<Real>(m.geometry.cell_centroid_z(i))));
-    });
+    std::vector<std::array<double, 2>> intervals;
+    if (problem == Case::smooth_advection) {
+        intervals = smooth_advection_intervals(host);
+        auto averages = Kokkos::create_mirror(q_owned);
+        for (std::size_t i = 0; i < owned; ++i)
+            averages(i) = static_cast<StorageReal>(smooth_advection_average(intervals[i][0], intervals[i][1], 0));
+        Kokkos::deep_copy(exec, q_owned, averages);
+        exec.fence("scalar transport: initial averages ready");
+    } else {
+        Kokkos::parallel_for("scalar_transport/initial_field", Policy(exec, 0, owned), KOKKOS_LAMBDA(std::size_t i) {
+            q(i) = static_cast<StorageReal>(initial_field(problem,
+                static_cast<Real>(m.geometry.cell_centroid_x(i)), static_cast<Real>(m.geometry.cell_centroid_y(i)),
+                static_cast<Real>(m.geometry.cell_centroid_z(i))));
+        });
+    }
     
     scalar_solver::Options solver_config;
     solver_config.convection = config.convection_enabled;
@@ -228,6 +252,13 @@ int solve(const Options& options, mpi::CommView comm) {
 
     scalar_solver::Solver<Exec, Real> solver(host, m, connectivity.view(), geometry.view(),
                                            device.halo_plan(), phi.view(), solver_config, comm, exec);
+    if (config.reconstruction.method == ts::ReconstructionMethod::Quadratic) {
+        auto counts = solver.quadratic_degree_counts();
+        for (auto& count : counts) count = mpi::allreduce<mpi::Reduction::sum>(comm, count);
+        if (comm.rank() == 0)
+            std::fprintf(stderr, "KRONA scalar_transport: stencil degrees: constant=%zu linear=%zu quadratic=%zu\n",
+                         counts[0], counts[1], counts[2]);
+    }
     const tt::DensityVolumeMass mass{m.geometry.cell_volume, density};
     if (!steady) solver.initialize_history(mass);
 
@@ -255,7 +286,7 @@ int solve(const Options& options, mpi::CommView comm) {
         if (write || (final_step && has_analytic_solution(problem))) {
             std::filesystem::path directory;
             if (write) directory = periodic ? output_directory / ("step_" + std::to_string(accepted)) : output_directory;
-            report_solution(options, config, host, q_owned, time, directory, final_step, comm);
+            report_solution(options, config, host, q_owned, intervals, time, directory, final_step, comm);
             
             if (write && periodic && comm.rank() == 0) {
                 const auto file = directory.filename() / "scalar.pvtu";

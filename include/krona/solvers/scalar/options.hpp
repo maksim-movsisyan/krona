@@ -20,16 +20,17 @@ struct Options {
     transport::scalar::IterationOptions outer;
     linalg::SolverOptions linear;
     int field_tag = 71;                                                 ///< MPI tag for exchanging the unknown.
-    int gradient_tag = 72;                                              ///< MPI tag for exchanging gradients and limiter factors.
+    int gradient_tag = 72;                                              ///< MPI tag for exchanging derivatives and limiter factors.
 
     /// @brief Reports whether the convection operator uses a high-order face profile.
     [[nodiscard]] bool reconstructs() const noexcept {
         return convection && reconstruction.method != transport::scalar::ReconstructionMethod::Upwind;
     }
 
-    /// @brief Reports whether the solver needs gradients and physical boundary samples.
+    /// @brief Reports whether the standalone gradient operator is needed.
     [[nodiscard]] bool needs_gradients() const noexcept {
-        return reconstructs() || nonorthogonal_correction;
+        return nonorthogonal_correction ||
+               (reconstructs() && reconstruction.method != transport::scalar::ReconstructionMethod::Quadratic);
     }
 };
 

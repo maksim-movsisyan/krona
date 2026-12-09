@@ -11,6 +11,7 @@
 #include <krona/numerics/gradient/gradient_operator.hpp>
 #include <krona/numerics/reconstruction/mesh.hpp>
 #include <krona/numerics/time/derivative.hpp>
+#include <krona/solvers/scalar/detail/quadratic.hpp>
 #include <krona/solvers/scalar/detail/reconstruction.hpp>
 #include <krona/solvers/scalar/options.hpp>
 #include <krona/transport/scalar/assembly.hpp>
@@ -21,6 +22,7 @@
 #include <krona/transport/scalar/transient/detail/validation.hpp>
 #include <krona/transport/scalar/transient/operator.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -60,8 +62,7 @@ struct SampleMass {
 /// @details Owns the matrix, linear solver, halo buffers, reconstruction workspace and
 /// accepted time levels. Keep the mesh storage, communicator and scalar allocation alive
 /// for this object's lifetime. Call setup and solve methods in the same order on all ranks.
-template<class Exec = execution::ExecutionSpace, class Real = ComputeReal, class Storage = StorageReal,
-         class Layout = Kokkos::LayoutLeft>
+template<class Exec = execution::ExecutionSpace, class Real = ComputeReal, class Storage = StorageReal, class Layout = Kokkos::LayoutLeft>
 class Solver {
     using Space = typename Exec::memory_space;
     using Mesh = mesh::device::MeshView<Space>;
@@ -78,7 +79,7 @@ public:
     /// @param geometry Auxiliary metrics required by the selected gradient or diffusion options.
     /// @param halo_plan Host peer ranges associated with the mesh's halo maps.
     /// @param field Scalar values indexed by local cell ID. Include slots for physical boundary
-    /// faces after the MPI ghosts when Options::needs_gradients() is true.
+    /// faces after the MPI ghosts when gradients or cell limiting need them.
     /// @param options Numerical controls and halo tags. Peers must agree on both tags.
     /// @param comm Communicator of the partition.
     /// @param exec Execution instance that will also be used by the boundary manager.
@@ -90,12 +91,12 @@ public:
           assembly_(host, comm, exec), matrix_(assembly_.pattern()),
           rhs_(matrix_.distribution()), solution_(matrix_.distribution()), linear_(matrix_, options_.linear),
           status_(exec), boundary_status_(exec), field_halo_(mesh, halo_plan, comm, options_.field_tag, exec) {
-        const auto cells = static_cast<std::size_t>(mesh.sizes.n_cells);
+        const std::size_t cells = static_cast<std::size_t>(mesh.sizes.n_cells);
         if (options_.convection)
             convection_.emplace(cv::ConvectionPlan<Exec, Real>{mesh, connectivity, comm, exec});
         if (options_.diffusion)
             diffusion_.emplace(df::DiffusionPlan<Exec, Real>{mesh, connectivity, geometry, comm, exec,
-                                                            options_.diffusion_geometry});
+                                                             options_.diffusion_geometry});
 
         field_halo_.add_field(field_);
         field_halo_.prepare();
@@ -105,16 +106,28 @@ public:
             mpi::require(field_.size() >= gradient_->required_input_size(), "Scalar solver: missing boundary slots");
             gradients_.emplace("scalar_solver/gradients", cells, fields::FieldLocation::Cell, exec);
             gradients_->fill_async(exec, Storage{0});
+        }
+        if (options_.needs_gradients() || options_.reconstructs()) {
             base_rhs_ = decltype(base_rhs_)("scalar_solver/base_rhs", owned_);
             gradient_halo_.emplace(mesh, halo_plan, comm, options_.gradient_tag, exec);
-            gradient_halo_->add_field(gradients_->view());
+            if (gradients_)
+                gradient_halo_->add_field(gradients_->view());
             if (options_.reconstructs()) {
                 stencil_.emplace(mesh);
-                cell_stencil_.emplace(mesh, connectivity);
+                if (options_.reconstruction.method == ts::ReconstructionMethod::Quadratic) {
+                    mpi::require(host.n_own == mesh.sizes.n_own && host.n_cells == mesh.sizes.n_cells,
+                                 "Scalar solver: quadratic host and device cell counts differ");
+                    quadratic_.emplace(host, exec);
+                    gradient_halo_->add_field(quadratic_->exchange_field());
+                }
                 factors_.emplace("scalar_solver/limiter", cells, fields::FieldLocation::Cell, exec);
                 factors_->fill_async(exec, Storage{1});
-                if (options_.reconstruction.cell_limiter != ts::CellLimiter::None)
+                if (options_.reconstruction.cell_limiter != ts::CellLimiter::None) {
+                    cell_stencil_.emplace(mesh, connectivity);
+                    mpi::require(field_.size() >= cell_stencil_->required_value_entries(),
+                                 "Scalar solver: missing boundary slots for cell limiter");
                     gradient_halo_->add_field(factors_->view());
+                }
             }
             gradient_halo_->prepare();
         }
@@ -129,6 +142,11 @@ public:
     Solver& operator=(const Solver&) = delete;
     Solver(Solver&&) = delete;
     Solver& operator=(Solver&&) = delete;
+
+    /// @brief Local counts of constant, linear and quadratic fits in owned cells, in that order.
+    [[nodiscard]] std::array<std::size_t, 3> quadratic_degree_counts() const noexcept {
+        return quadratic_ ? quadratic_->degree_counts() : std::array<std::size_t, 3>{};
+    }
 
     /// @brief Returns the time at which the next step will evaluate providers and boundary profiles.
     /// A steady solve uses time zero. Transient steps start at zero and use a fixed interval.
@@ -224,6 +242,7 @@ private:
     std::optional<rec::MeshCellStencil<Space>> cell_stencil_;
     std::optional<fields::FieldStorage<Storage, 3, Exec>> gradients_;
     std::optional<fields::FieldStorage<Storage, 1, Exec>> factors_;
+    std::optional<detail::QuadraticWorkspace<Exec, Storage>> quadratic_;
     std::optional<halo::Exchange<Storage, Exec>> gradient_halo_;
     Kokkos::View<SolverReal*, Space> base_rhs_;
     std::optional<tt::AcceptedHistory<Storage, Exec, Real>> history_;
@@ -249,7 +268,8 @@ private:
             const auto& reconstruction = options.reconstruction;
             mpi::require(reconstruction.method == ts::ReconstructionMethod::Linear ||
                          reconstruction.method == ts::ReconstructionMethod::MusclKappa ||
-                         reconstruction.method == ts::ReconstructionMethod::Tvd,
+                         reconstruction.method == ts::ReconstructionMethod::Tvd ||
+                         reconstruction.method == ts::ReconstructionMethod::Quadratic,
                          "Scalar solver: invalid reconstruction method");
             if (reconstruction.method == ts::ReconstructionMethod::MusclKappa)
                 mpi::require(std::abs(reconstruction.kappa) <= 1, "Scalar solver: invalid MUSCL kappa");
