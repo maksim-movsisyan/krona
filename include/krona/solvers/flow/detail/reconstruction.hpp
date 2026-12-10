@@ -38,9 +38,9 @@ struct SkewCorrection {
     }
 };
 
-/// @brief Dispatches the selected interior trace on the host before assembling convection.
+/// @brief Dispatches an interior formula that uses the standalone gradient field.
 template<class R, class Gradients, class Visitor>
-void with_high_order_trace(const ct::ReconstructionOptions& options, Gradients gradients, const Visitor& visit) {
+void with_gradient_trace(const ct::ReconstructionOptions& options, Gradients gradients, const Visitor& visit) {
     const SkewCorrection skew{options.skew_correction};
     switch (options.method) {
         case ct::ReconstructionMethod::Linear:
@@ -51,7 +51,8 @@ void with_high_order_trace(const ct::ReconstructionOptions& options, Gradients g
             return visit(rec::Trace{rec::LineSides{},
                 rec::Tvd{gradients, TvdLimiter{options.tvd_limiter}, rec::DarwishMoukalled{}, skew}});
         case ct::ReconstructionMethod::FirstOrder:
-            mpi::fatal("Steady flow: expected a high-order reconstruction");
+        case ct::ReconstructionMethod::Quadratic:
+            mpi::fatal("Steady flow: expected a reconstruction using the standalone gradients");
     }
     mpi::fatal("Steady flow: unknown reconstruction");
 }

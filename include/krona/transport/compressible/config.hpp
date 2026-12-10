@@ -14,7 +14,7 @@ namespace krona::transport::compressible {
 enum class Flux { Hllc, Hll, Rusanov, Roe };
 
 /// @brief Selects the formula used to reconstruct primitives between cells.
-enum class ReconstructionMethod { FirstOrder, Linear, MusclKappa, Tvd };
+enum class ReconstructionMethod { FirstOrder, Linear, MusclKappa, Tvd, Quadratic };
 
 /// @brief Chooses the slope-ratio law for TVD reconstruction.
 enum class RatioLimiter { Minmod, Superbee, MonotonizedCentral, VanLeer, VanAlbada, Koren };
@@ -30,7 +30,12 @@ struct ReconstructionOptions {
     double kappa = 1.0 / 3.0;
     bool skew_correction = true; ///< Moves line-based MUSCL and TVD profiles to the face centroid.
 
-    [[nodiscard]] bool needs_gradients() const noexcept { return method != ReconstructionMethod::FirstOrder; }
+    [[nodiscard]] bool reconstructs() const noexcept { return method != ReconstructionMethod::FirstOrder; }
+
+    /// @brief Reports whether the standalone gradient operator supplies this formula.
+    [[nodiscard]] bool needs_gradients() const noexcept {
+        return reconstructs() && method != ReconstructionMethod::Quadratic;
+    }
 };
 
 enum class ViscosityModel { Constant, Sutherland };

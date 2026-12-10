@@ -802,7 +802,7 @@ target_link_libraries(krona_transport_compressible_config
 if(NOT KRONA_LINALG_BACKEND STREQUAL "NONE")
     krona_interface(solver_scalar krona::transport_scalar krona::time_derivative krona::linalg krona::mesh_host)
     krona_interface(solver_flow krona::transport_compressible_config krona::transport_euler
-                    krona::transport_viscous krona::flow krona::gradient krona::halo krona::linalg)
+                    krona::transport_viscous krona::flow krona::gradient krona::halo krona::linalg krona::mesh_host)
 endif()
 
 #==================================================================

@@ -9,6 +9,7 @@
 #include <krona/linalg/solver.hpp>
 #include <krona/numerics/gradient/gradient_operator.hpp>
 #include <krona/numerics/reconstruction/mesh.hpp>
+#include <krona/solvers/detail/quadratic.hpp>
 #include <krona/solvers/flow/detail/flux.hpp>
 #include <krona/solvers/flow/detail/iteration_timer.hpp>
 #include <krona/solvers/flow/detail/prepare_gradients.hpp>
@@ -71,8 +72,8 @@ public:
     /// @param geometry Auxiliary metrics required by the chosen gradient scheme.
     /// @param halo_plan Peer ranges of the mesh's cell halo.
     /// @param conserved Writable owned-cell components rho,rho*u,rho*v,rho*w,rho*E.
-    /// @param primitives Writable components p,u,v,w,T, including ghosts and, when using
-    /// gradients, the physical boundary slots.
+    /// @param primitives Writable components p,u,v,w,T, including ghosts. Include the
+    /// physical boundary slots when options.needs_boundary_samples() is true.
     /// @param gradients Writable owned and ghost derivatives ordered as 3*component + axis.
     /// Required when options.needs_gradients() is true. Field allocations must be disjoint.
     /// @param eos Equation of state consistent with the physical boundary model.
@@ -89,6 +90,11 @@ public:
     Solver& operator=(const Solver&) = delete;
     Solver(Solver&&) = delete;
     Solver& operator=(Solver&&) = delete;
+
+    /// @brief Local counts of constant, linear and quadratic fits in owned cells, in that order.
+    [[nodiscard]] std::array<std::size_t, 3> quadratic_degree_counts() const noexcept {
+        return quadratic_ ? quadratic_->degree_counts() : std::array<std::size_t, 3>{};
+    }
 
     /// @brief Initializes the owned primitive and conservative values from a device-callable sampler.
     /// @param initial Callable returning krona::flow::Primitive<Real, true> from the three cell-centre coordinates.
@@ -146,6 +152,7 @@ private:
     std::optional<gr::GradientOperator<Exec>> gradient_;
     std::optional<GradientPack> gradients_;
     std::optional<FactorStorage> factors_;
+    std::optional<solvers::detail::QuadraticWorkspace<Exec, PrimitivePack::components, Storage>> quadratic_;
     halo::Exchange<Storage, Exec> field_halo_;
     std::optional<halo::Exchange<Storage, Exec>> gradient_halo_;
 

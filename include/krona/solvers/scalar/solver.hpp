@@ -118,7 +118,7 @@ public:
                     mpi::require(host.n_own == mesh.sizes.n_own && host.n_cells == mesh.sizes.n_cells,
                                  "Scalar solver: quadratic host and device cell counts differ");
                     quadratic_.emplace(host, exec);
-                    gradient_halo_->add_field(quadratic_->exchange_field());
+                    gradient_halo_->add_field(quadratic_->derivative_fields()[0]);
                 }
                 factors_.emplace("scalar_solver/limiter", cells, fields::FieldLocation::Cell, exec);
                 factors_->fill_async(exec, Storage{1});

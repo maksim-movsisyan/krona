@@ -19,18 +19,23 @@ struct Options {
     transport::compressible::PseudoTimeOptions pseudo_time;
     linalg::SolverOptions linear;
     int field_tag = 81;                  ///< MPI tag for exchanging primitive values. Peers must agree.
-    int gradient_tag = 82;               ///< MPI tag for exchanging gradients and limiter factors. Peers must agree.
+    int gradient_tag = 82;               ///< MPI tag for exchanging derivatives and limiter factors. Peers must agree.
     bool measure_iteration_time = false; ///< Measures elapsed phase times on each rank.
 
-    /// @brief Reports whether convection reconstruction or viscous transport requires gradients.
+    /// @brief Reports whether convection or viscosity needs the standalone gradient operator.
     [[nodiscard]] bool needs_gradients() const noexcept {
         return viscous_enabled || reconstruction.needs_gradients();
+    }
+
+    /// @brief Reports whether the primitive fields need slots for physical-face values.
+    [[nodiscard]] bool needs_boundary_samples() const noexcept {
+        return needs_gradients() || reconstruction.cell_limiter != transport::compressible::CellLimiter::None;
     }
 };
 
 /// @brief Local wall-clock times in seconds. Timings are zero when disabled.
 struct IterationTimings {
-    double prepare_fields = 0;   ///< Primitive halo, physical boundary samples and owned gradients.
+    double prepare_fields = 0;   ///< Primitive halo, physical boundary samples and owned derivatives.
     double residual = 0;         ///< Reconstruction and limiter work, gradient halo, fluxes, RHS and norms.
     double jacobian = 0;         ///< Assembly, pseudo-time diagonal, status checks and matrix commit.
     double linear_solve = 0;     ///< Linear upload, setup, iteration, solution transfer and residual verification.

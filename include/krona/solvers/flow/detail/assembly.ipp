@@ -4,7 +4,7 @@ template<class Exec, class Real, class Properties, class EOS, class Storage>
 template<class Output>
 void Solver<Exec, Real, Properties, EOS, Storage>::add_inner_residual(Output output) {
     const auto& values = field_;
-    if (!options_.reconstruction.needs_gradients()) {
+    if (!options_.reconstruction.reconstructs()) {
         if (gradient_halo_) gradient_halo_->exchange();
         const auto trace = rec::Trace{rec::CellSides{}, rec::FirstOrder{}};
         euler_.add_inner_residual_async(eu::Reconstruction{rec::FaceTraces{trace, trace, stencil_}, values},
@@ -12,9 +12,8 @@ void Solver<Exec, Real, Properties, EOS, Storage>::add_inner_residual(Output out
         return;
     }
 
-    const auto gradients = rec::gradient_pack(*gradients_);
-    detail::with_high_order_trace<Real>(options_.reconstruction, gradients, [&](auto inner) {
-        const auto traces = rec::FaceTraces{inner, rec::Trace{rec::PointSides{}, rec::Linear{gradients}}, stencil_};
+    const auto assemble = [&](const auto& inner, const auto& boundary_trace) {
+        const auto traces = rec::FaceTraces{inner, boundary_trace, stencil_};
         if (factors_) {
             const auto factors = fields::pack(factors_->view());
             rec::compute_limiters_async<Real>(exec_, values, cell_stencil_, rec::FaceChecks{traces}, factors);
@@ -24,24 +23,38 @@ void Solver<Exec, Real, Properties, EOS, Storage>::add_inner_residual(Output out
             gradient_halo_->exchange();
             euler_.add_inner_residual_async(eu::Reconstruction{traces, values}, output, status_);
         }
-    });
+    };
+
+    if (quadratic_) {
+        const auto trace = rec::Trace{rec::PointSides{}, quadratic_->formula()};
+        assemble(trace, trace);
+    } else {
+        const auto gradients = rec::gradient_pack(*gradients_);
+        const auto boundary_trace = rec::Trace{rec::PointSides{}, rec::Linear{gradients}};
+        detail::with_gradient_trace<Real>(options_.reconstruction, gradients,
+            [&](const auto& inner) { assemble(inner, boundary_trace); });
+    }
 }
 
-// Physical faces use the same linear trace in the residual and boundary Jacobian.
+// The residual and boundary Jacobian use the same interior trace at physical faces.
 template<class Exec, class Real, class Properties, class EOS, class Storage>
 template<class Visit>
 void Solver<Exec, Real, Properties, EOS, Storage>::with_boundary_reconstruction(const Visit& visit) const {
     const auto& values = field_;
-    if (!options_.reconstruction.needs_gradients()) {
+    if (!options_.reconstruction.reconstructs()) {
         const auto trace = rec::Trace{rec::CellSides{}, rec::FirstOrder{}};
         return visit(eu::Reconstruction{rec::FaceTraces{trace, trace, stencil_}, values});
     }
 
-    const auto trace = rec::Trace{rec::PointSides{}, rec::Linear{rec::gradient_pack(*gradients_)}};
-    const auto traces = rec::FaceTraces{trace, trace, stencil_};
-    if (factors_)
-        return visit(eu::Reconstruction{rec::limited(traces, fields::pack(factors_->view())), values});
-    visit(eu::Reconstruction{traces, values});
+    const auto with_trace = [&](const auto& trace) {
+        const auto traces = rec::FaceTraces{trace, trace, stencil_};
+        if (factors_)
+            return visit(eu::Reconstruction{rec::limited(traces, fields::pack(factors_->view())), values});
+        return visit(eu::Reconstruction{traces, values});
+    };
+    if (quadratic_)
+        return with_trace(rec::Trace{rec::PointSides{}, quadratic_->formula()});
+    with_trace(rec::Trace{rec::PointSides{}, rec::Linear{rec::gradient_pack(*gradients_)}});
 }
 
 template<class Exec, class Real, class Properties, class EOS, class Storage>
@@ -55,7 +68,14 @@ void Solver<Exec, Real, Properties, EOS, Storage>::assemble_residual(const Bound
     if (gradient_)
         detail::prepare_gradients(boundary, detail::primitive_views(field_), *gradient_, field_,
                                   *gradients_, properties_, options_.viscous_enabled, *boundary_status_);
-    if (timer.active() && gradient_) exec_.fence("Flow: field preparation complete");
+    else if (factors_) {
+        // The limiter uses the physical-face samples even when the quadratic fit uses only cell values.
+        boundary_status_->begin_async();
+        boundary.apply_async(detail::primitive_views(field_), *boundary_status_);
+        boundary_status_->check();
+    }
+    if (quadratic_) quadratic_->fit_async(exec_, field_);
+    if (timer.active() && (gradient_ || quadratic_)) exec_.fence("Flow: field preparation complete");
     result.timings.prepare_fields = timer.lap();
 
     residual_.fill_async(exec_, AccumulationReal{0});

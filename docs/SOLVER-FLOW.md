@@ -19,12 +19,12 @@ The solver owns the block sparsity pattern, the BSR matrix with $5\times5$ block
 | Pack | Component order | Type and extent |
 | --- | --- | --- |
 | `ConservativePack` | `rho, rho*u, rho*v, rho*w, rho*E` | `Real`, exactly the owned cells. `E` is specific total energy. |
-| `PrimitivePack` | `p, u, v, w, T` | `Storage`, owned cells followed by MPI ghosts. Append physical-face slots when gradients are needed. |
+| `PrimitivePack` | `p, u, v, w, T` | `Storage`, owned cells followed by MPI ghosts. Append physical-face slots when `options.needs_boundary_samples()` is true. |
 | `GradientPack` | For each primitive component, its Cartesian derivatives in `x, y, z` order. The index is `3*component + axis`. | `Storage`, owned and ghost cells. Supply the pack when `options.needs_gradients()` is true. |
 
 `Real` controls state and flux arithmetic. `Storage` defaults to `StorageReal`. The residual workspace uses `AccumulationReal`, and the native matrix, RHS, and linear increment use `SolverReal`.
 
-Use the host partition, its matching device mesh view, device `CellFaces` connectivity, and the mesh halo plan. When `options.needs_gradients()` is true, size the primitive fields using `boundary.required_field_size()` and prepare the auxiliary metrics selected by `numerics::gradient::requirements(options.gradient)`. Viscous runs and inviscid runs with higher-order reconstruction both need gradients. Pass `std::nullopt` for gradients in first-order inviscid runs.
+Use the host partition, its matching device mesh view, device `CellFaces` connectivity, and the mesh halo plan. Size the primitive fields using `boundary.required_field_size()` when boundary samples are needed. If `options.needs_gradients()` is true, prepare the auxiliary metrics selected by `numerics::gradient::requirements(options.gradient)`. For inviscid first-order or quadratic runs pass `std::nullopt` for the standalone gradients. The solver builds and owns the cell moments, fitting weights and derivative fields used by quadratic reconstruction.
 
 Finalize a [physical boundary manager](BOUNDARY-PHYSICAL.md) for the same mesh, equation of state, and execution-space instance. Use matching halo tags on neighbouring ranks and distinct tags for exchanges that can run concurrently.
 
@@ -37,7 +37,7 @@ Pass a device-copyable molecular property model. In viscous mode its `evaluate<R
 | Option | Effect |
 | --- | --- |
 | `flux` | Selects HLLC, HLL, Rusanov or Roe for the Euler residual. Roe requires a calorically perfect EOS with a public `gamma` member and `p = (gamma - 1)*rho*e`. |
-| `reconstruction` | Selects first order, linear, MUSCL kappa, or TVD. Higher-order traces can use the Barth–Jespersen cell limiter. TVD also has its own slope-ratio limiter. |
+| `reconstruction` | Selects first order, linear, MUSCL kappa, TVD or quadratic. Higher-order traces can use the Barth–Jespersen cell limiter. TVD also has its own slope-ratio limiter. |
 | `gradient` | Sets the cell gradient method and its geometry requirements. |
 | `pseudo_time` | Sets the CFL, update relaxation, residual tolerances, and maximum number of updates. |
 | `linear` | Sets the [linear solver](LINALG.md), preconditioner, and stopping controls for the correction equation. |
@@ -83,8 +83,8 @@ const auto result = solver.solve_steady(boundary);
 
 ## 4. One pseudo-time iteration
 
-1. **Prepare face data.** Exchange primitive ghosts. If gradients are needed, fill the physical-face samples and compute the owned gradients. In viscous mode, use that first gradient to correct the boundary samples and recompute the gradient once. Compute any cell limiter factors and exchange the gradients and active factors before assembling interface fluxes. The viscous operator uses the unlimited gradients.
-2. **Assemble the spatial residual.** The residual $R$ is the negative sum of the area-integrated outward fluxes on each owned cell. The Euler operator uses the selected flux and reconstruction. On physical faces every higher-order scheme uses a linear interior trace, with cell limiting if enabled. The boundary manager supplies the exterior state. The viscous operator adds its contribution when enabled.
+1. **Prepare face data.** Exchange primitive ghosts. Fill the physical-face samples when the gradient operator or cell limiter needs them. In viscous mode, use the first gradient to correct the boundary samples and recompute the gradient once. For quadratic convection, fit the owned gradients and Hessians using the current primitive cell fields. Compute any cell limiter factors and exchange the active derivatives and factors before assembling interface fluxes. The viscous operator uses the unlimited standalone gradients.
+2. **Assemble the spatial residual.** The residual $R$ is the negative sum of the area-integrated outward fluxes on each owned cell. The Euler operator uses the selected flux and reconstruction. On physical faces quadratic uses its fitted polynomial, and linear, MUSCL and TVD use a linear interior trace. The boundary manager supplies the exterior state. The viscous operator adds its contribution when enabled.
 3. **Assemble the compact Jacobian.** Differentiate the outward flux sum with an approximate stencil. The Euler inner blocks use cell-centred frozen Rusanov even when the residual uses another flux. The finite-difference Euler boundary blocks hold the reconstruction increment fixed. The viscous operator adds its compact blocks with frozen transport coefficients and uses the default wall linearization policy.
 4. **Solve for and apply the correction.** Add the pseudo-time diagonal, solve from a zero increment, and apply the relaxed conservative update. Recover the owned primitive variables from the updated conservative state.
 

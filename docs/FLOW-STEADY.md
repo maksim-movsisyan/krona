@@ -53,14 +53,26 @@ Set `reconstruction` in `[flow.numerics]`.
 | `"linear"` | Linear extrapolation from each cell centre to the face centroid. |
 | `"muscl_kappa"` | Line-based MUSCL. `kappa` defaults to one third and accepts values in `[-1, 1]`. |
 | `"tvd"` | Line-based TVD. `tvd_limiter` defaults to `"van_leer"` and also accepts `"minmod"`, `"superbee"`, `"monotonized_central"`, `"van_albada"` and `"koren"`. |
+| `"quadratic"` | Fits a quadratic polynomial to each primitive variable using one shared least-squares stencil per cell. |
 
-For MUSCL and TVD, `skew_correction` defaults to `true`, which corrects the line-based reconstruction to the face centroid. All higher-order choices use a linear interior trace at physical faces. Set `limiter = "barth_jespersen"` to limit reconstruction increments component by component. The default `limiter = "none"` leaves cell limiting off. TVD still uses its slope-ratio limiter.
+For MUSCL and TVD, `skew_correction` defaults to `true`, which corrects the line-based reconstruction to the face centroid. Linear, MUSCL and TVD use a linear interior trace at physical faces. Quadratic uses the fitted polynomial at both inner and physical faces. Set `limiter = "barth_jespersen"` to limit reconstruction increments component by component. The default `limiter = "none"` leaves cell limiting off. TVD still uses its slope-ratio limiter.
+
+To try the quadratic scheme in the [channel example](../examples/transport/flow/channel), use:
+
+```toml
+[flow.numerics]
+flux = "hllc"
+reconstruction = "quadratic"
+limiter = "barth_jespersen"
+```
+
+With `-v`, the application reports how many cells use constant, linear and quadratic fits. Euler evaluates each face flux at its centroid.
 
 For the formulas and the order of field preparation in C++, see [reconstruction](NUMERICS-RECONSTRUCTION.md#1-formulas-and-their-inputs) and the [Euler example](TRANSPORT-EULER.md#3-configure-higher-order-reconstruction).
 
 ### Cell gradients
 
-Viscous runs and higher-order reconstruction both need gradients. Configure them in `[flow.numerics.gradient]`.
+Viscous runs and the linear, MUSCL and TVD reconstructions use the standalone gradient operator. Configure it in `[flow.numerics.gradient]`. Quadratic convection fits its own gradients and Hessians.
 
 | Key | Options and defaults |
 | --- | --- |

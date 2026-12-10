@@ -62,7 +62,7 @@ void read_numerics(Configuration& config, const toml::table& table, const TomlRe
     auto& options = config.reconstruction;
     options.method = reader.choice<Method>(table, "reconstruction", "first_order",
         {{"first_order", Method::FirstOrder}, {"linear", Method::Linear},
-         {"muscl_kappa", Method::MusclKappa}, {"tvd", Method::Tvd}});
+         {"muscl_kappa", Method::MusclKappa}, {"tvd", Method::Tvd}, {"quadratic", Method::Quadratic}});
     options.cell_limiter = reader.choice<CellLimiter>(table, "limiter", "none",
         {{"none", CellLimiter::None}, {"barth_jespersen", CellLimiter::BarthJespersen}});
     options.tvd_limiter = reader.choice<RatioLimiter>(table, "tvd_limiter", "van_leer",
@@ -80,7 +80,7 @@ void read_numerics(Configuration& config, const toml::table& table, const TomlRe
         reader.error("flow.numerics.tvd_limiter requires tvd");
     if (table.contains("skew_correction") && options.method != Method::MusclKappa && options.method != Method::Tvd)
         reader.error("flow.numerics.skew_correction requires muscl_kappa or tvd");
-    if (options.cell_limiter != CellLimiter::None && !options.needs_gradients())
+    if (options.cell_limiter != CellLimiter::None && !options.reconstructs())
         reader.error("flow.numerics.limiter requires a high-order reconstruction");
 }
 

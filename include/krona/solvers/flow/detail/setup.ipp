@@ -38,10 +38,23 @@ Solver<Exec, Real, Properties, EOS, Storage>::Solver(
         transport::detail::reject_exact_alias(conserved_, *gradients_);
         gradient_.emplace(mesh_, connectivity_, geometry, options_.gradient, exec_);
         mpi::require(field_.size() >= gradient_->required_input_size(), "Steady flow: missing primitive boundary slots");
+    }
+    if (options_.needs_boundary_samples())
         boundary_status_.emplace(exec_);
+
+    if (options_.reconstruction.method == ct::ReconstructionMethod::Quadratic)
+        quadratic_.emplace(host, exec_);
+
+    if (gradient_ || quadratic_) {
         gradient_halo_.emplace(mesh_, halo_plan, comm, options_.gradient_tag, exec_);
-        gradient_halo_->add_pack(*gradients_);
+        if (gradient_)
+            gradient_halo_->add_pack(*gradients_);
+        if (quadratic_)
+            for (const auto& field : quadratic_->derivative_fields())
+                gradient_halo_->add_field(field);
         if (options_.reconstruction.cell_limiter == ct::CellLimiter::BarthJespersen) {
+            mpi::require(field_.size() >= cell_stencil_.required_value_entries(),
+                         "Steady flow: missing primitive boundary slots for the cell limiter");
             factors_.emplace("flow_solver/limiter", cells, fields::FieldLocation::Cell, exec_);
             gradient_halo_->add_field(factors_->view());
         }
@@ -71,12 +84,13 @@ Options Solver<Exec, Real, Properties, EOS, Storage>::checked(Options options) {
     const auto& reconstruction = options.reconstruction;
     using Method = ct::ReconstructionMethod;
     mpi::require(reconstruction.method == Method::FirstOrder || reconstruction.method == Method::Linear ||
-                 reconstruction.method == Method::MusclKappa || reconstruction.method == Method::Tvd,
+                 reconstruction.method == Method::MusclKappa || reconstruction.method == Method::Tvd ||
+                 reconstruction.method == Method::Quadratic,
                  "Steady flow: unknown reconstruction");
     const auto limiter = reconstruction.cell_limiter;
     mpi::require(limiter == ct::CellLimiter::None ||
-                 (limiter == ct::CellLimiter::BarthJespersen && reconstruction.needs_gradients()),
-                 "Steady flow: invalid cell limiter for the reconstruction");
+                (limiter == ct::CellLimiter::BarthJespersen && reconstruction.reconstructs()),
+                "Steady flow: invalid cell limiter for the reconstruction");
     if (reconstruction.method == Method::MusclKappa)
         mpi::require(std::abs(reconstruction.kappa) <= 1, "Steady flow: MUSCL kappa must be in [-1, 1]");
     if (reconstruction.method == Method::Tvd)

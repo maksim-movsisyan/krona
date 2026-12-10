@@ -16,6 +16,8 @@
 #include <krona/toml_config/file.hpp>
 #include <krona/transport/compressible/config.hpp>
 
+#include "../krona.hpp"
+
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -115,8 +117,9 @@ int solve(const Options& options, mpi::CommView comm) {
     const auto host = io::solver_mesh::import_mesh_hdf5(options.mesh, comm);
     mpi::require(host.n_cells_g > 0, "Steady flow: solver mesh must contain cells");
 
-    const bool extended = settings.needs_gradients();
-    const auto geometry_mask = extended ? gr::requirements(settings.gradient).geometry : mesh::AuxGeomType::None;
+    const bool extended = settings.needs_boundary_samples();
+    const bool needs_gradients = settings.needs_gradients();
+    const auto geometry_mask = needs_gradients ? gr::requirements(settings.gradient).geometry : mesh::AuxGeomType::None;
     const auto host_geometry = mesh::host::build_aux_geometry(host, geometry_mask);
     const auto host_connectivity = mesh::host::build_aux_connectivity(host, mesh::AuxConnType::CellFaces);
 
@@ -147,13 +150,13 @@ int solve(const Options& options, mpi::CommView comm) {
     const auto conserved = fields::pack(density.view(), momentum.view(), energy.view());
 
     using Solver = fs::Solver<Exec, Real, decltype(properties)>;
-    const auto gradient_size = extended ? cells : 0;
+    const auto gradient_size = needs_gradients ? cells : 0;
     constexpr auto cell = fields::FieldLocation::Cell;
     fields::FieldStorage<StorageReal, 3, Exec> grad_pressure("grad_pressure", gradient_size, cell, exec);
     fields::FieldStorage<StorageReal, 9, Exec> grad_velocity("grad_velocity", gradient_size, cell, exec);
     fields::FieldStorage<StorageReal, 3, Exec> grad_temperature("grad_temperature", gradient_size, cell, exec);
     std::optional<Solver::GradientPack> gradients;
-    if (extended)
+    if (needs_gradients)
         gradients = fields::pack(grad_pressure.view(), grad_velocity.view(), grad_temperature.view());
 
     Solver solver(host, mesh_view, connectivity.view(), geometry.view(), device.halo_plan(),
@@ -170,10 +173,20 @@ int solve(const Options& options, mpi::CommView comm) {
 
     const bool root = comm.rank() == 0;
     const char* flow_name = config.viscous_enabled ? "navier_stokes" : "euler";
-    if (root && options.verbosity != Verbosity::quiet)
-        std::fprintf(stderr, "KRONA %s: cells=%llu ranks=%d backend=%s CFL=%.6g physics=%s\n",
+
+    if (root && options.verbosity != Verbosity::quiet) {
+        std::fwrite(krona::banner::banner.data(), 1, krona::banner::banner.size(), stderr);
+        std::fprintf(stderr, "%s: cells=%llu ranks=%d backend=%s CFL=%.6g physics=%s\n",
                      program, static_cast<unsigned long long>(host.n_cells_g), comm.size(), Exec::name(),
                      config.pseudo_time.cfl, flow_name);
+    }
+    if (options.verbosity != Verbosity::quiet && config.reconstruction.method == ct::ReconstructionMethod::Quadratic) {
+        auto degrees = solver.quadratic_degree_counts();
+        for (auto& count : degrees) count = mpi::allreduce<mpi::Reduction::sum>(comm, count);
+        if (root)
+            std::fprintf(stderr, "KRONA %s: stencil degrees: constant=%zu linear=%zu quadratic=%zu\n",
+                         program, degrees[0], degrees[1], degrees[2]);
+    }
 
     const auto result = solver.solve_steady(boundary, [&](int index, const fs::IterationResult& iteration) {
         if (settings.measure_iteration_time) report_iteration(index, iteration, comm);
