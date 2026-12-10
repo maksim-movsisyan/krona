@@ -84,7 +84,6 @@ StepResult<Real> Solver<Exec, Real, Storage, Layout>::solve_updates(const Bounda
             if (cell_stencil_ && options_.nonorthogonal_correction) fill_boundary(correction);
             prepare_factors();
             gradient_halo_->exchange();
-            if (quadratic_) quadratic_->unpack_ghosts_async(exec_);
 
             const auto rhs = Kokkos::subview(rhs_.overwrite(exec_), Kokkos::ALL(), 0);
             Kokkos::deep_copy(exec_, rhs, base_rhs_);

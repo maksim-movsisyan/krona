@@ -1,26 +1,39 @@
 #pragma once
 
+#include <krona/fields/field_storage.hpp>
 #include <krona/numerics/reconstruction/detail/validation.hpp>
 #include <krona/numerics/reconstruction/limiter_types.hpp>
 #include <krona/numerics/reconstruction/quadratic/plan.hpp>
 #include <krona/numerics/reconstruction/schemes/polynomial.hpp>
 
+#include <array>
+#include <string>
+#include <utility>
+
 namespace krona::numerics::reconstruction {
 
-/// @brief Accesses stored gradients or Hessians by cell and variable.
-/// @tparam Value A Cartesian gradient or a symmetric Hessian.
-/// @tparam Components Number of reconstructed variables in field order.
-template <class Value, std::size_t Components, class Space>
-struct DerivativeFieldView {
-    using memory_space = Space;
-    static constexpr std::size_t components = Components;
-    Kokkos::View<Value**, Kokkos::LayoutRight, Space> entries;
+namespace detail {
 
-    KOKKOS_INLINE_FUNCTION std::size_t size() const { return entries.extent(0); }
-    KOKKOS_INLINE_FUNCTION Value& operator()(std::size_t cell, std::size_t component) const {
-        return entries(cell, component);
+/// @brief Accesses stored gradients or Hessians by cell and variable.
+template <class Field, std::size_t Components, bool Hessian>
+struct DerivativeFieldView {
+    using memory_space = typename Field::memory_space;
+    using Real = std::remove_const_t<typename Field::value_type>;
+    static constexpr std::size_t components = Components;
+    Kokkos::Array<Field, Components> fields;
+
+    KOKKOS_INLINE_FUNCTION std::size_t size() const { return fields[0].size(); }
+    KOKKOS_INLINE_FUNCTION auto operator()(std::size_t cell, std::size_t component) const {
+        const auto& field = fields[component];
+        if constexpr (Hessian)
+            return SymmetricTensor<Real>{field(cell, 3), field(cell, 4), field(cell, 5),
+                                         field(cell, 6), field(cell, 7), field(cell, 8)};
+        else
+            return Vector<Real>{field(cell, 0), field(cell, 1), field(cell, 2)};
     }
 };
+
+} // namespace detail
 
 /// @brief Holds the fitted first and second derivatives for each reconstructed variable.
 /// @tparam Exec Execution space that owns the destination memory.
@@ -29,44 +42,63 @@ struct DerivativeFieldView {
 template <class Exec, std::size_t Components, class Real = ComputeReal>
 class QuadraticCoefficients {
     static_assert(Components > 0 && std::is_floating_point_v<Real>);
-    using Space = typename Exec::memory_space;
-    using Gradients = DerivativeFieldView<Vector<Real>, Components, Space>;
-    using Hessians = DerivativeFieldView<SymmetricTensor<Real>, Components, Space>;
-    Gradients gradients_;
-    Hessians hessians_;
+    using Field = fields::FieldStorage<Real, 9, Exec>;
+    using Gradients = detail::DerivativeFieldView<typename Field::const_view_type, Components, false>;
+    using Hessians = detail::DerivativeFieldView<typename Field::const_view_type, Components, true>;
+    using Variables = std::make_index_sequence<Components>;
+    std::array<Field, Components> fields_;
+
+    template <std::size_t... C>
+    QuadraticCoefficients(const Exec& exec, std::size_t cells, std::index_sequence<C...>)
+        : fields_{Field("polynomial/derivatives_" + std::to_string(C), cells, fields::FieldLocation::Cell, exec)...} {}
+
+    template <class Fields, std::size_t... C>
+    static auto make_views(Fields& storage, std::index_sequence<C...>) {
+        return Kokkos::Array<decltype(storage[0].view()), Components>{storage[C].view()...};
+    }
 
 public:
-    /// @brief Allocates one gradient and Hessian per owned cell and variable.
-    QuadraticCoefficients(const Exec& exec, std::size_t owned)
-        : gradients_{decltype(gradients_.entries)(
-              Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "polynomial/gradients"), owned, Components)},
-          hessians_{decltype(hessians_.entries)(
-              Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "polynomial/hessians"), owned, Components)} {}
+    /// @brief Allocates derivatives for each local cell and variable, including any ghost cells.
+    QuadraticCoefficients(const Exec& exec, std::size_t cells)
+        : QuadraticCoefficients(exec, cells, Variables{}) {}
 
-    std::size_t size() const { return gradients_.size(); }
-    Gradients gradients() const { return gradients_; }
-    Hessians hessians() const { return hessians_; }
+    std::size_t size() const { return fields_[0].size(); }
+
+    /// @brief Borrows one field per variable in input order for fitting or halo exchange.
+    /// @details The nine components are gx, gy, gz, Hxx, Hyy, Hzz, Hxy, Hxz, Hyz.
+    /// Keep this object alive until kernels and exchanges using the views finish.
+    auto field_views() & { return make_views(fields_, Variables{}); }
+    auto field_views() const & { return make_views(fields_, Variables{}); }
+    auto field_views() const && = delete;
+
+    Gradients gradients() const & { return {field_views()}; }
+    Gradients gradients() const && = delete;
+    Hessians hessians() const & { return {field_views()}; }
+    Hessians hessians() const && = delete;
 
     /// @brief Binds fitted coefficients to the existing mean-preserving evaluation formula.
     /// @param moments Cell moment provider from the same geometry snapshot used to fit.
+    /// @details The formula borrows the coefficient fields.
     template <class Moments>
-    auto formula(Moments moments) const {
+    auto formula(Moments moments) const & {
         detail::require_accessible<Exec, Moments>();
         if constexpr (requires { moments.size(); })
             mpi::require(moments.size() >= size(), "Polynomial coefficients: moment extent is too short");
-        return Quadratic{gradients_, hessians_, moments};
+        const auto derivatives = field_views();
+        return Quadratic{Gradients{derivatives}, Hessians{derivatives}, moments};
     }
+    template <class Moments>
+    auto formula(Moments) const && = delete;
 };
 
 namespace detail {
 
 /// @brief Applies stored geometry to the cell-average differences for one owned cell.
-template <class Arithmetic, class Stencil, class Values, class Gradients, class Hessians>
+template <class Arithmetic, class Stencil, class Values, class Fields>
 struct FitCellPolynomial {
     Stencil stencil;
     Values values;
-    Gradients gradients;
-    Hessians hessians;
+    Fields derivatives;
 
     KOKKOS_INLINE_FUNCTION void operator()(std::size_t cell) const {
         const auto begin = stencil.offsets(cell);
@@ -81,12 +113,10 @@ struct FitCellPolynomial {
                 for (std::size_t i = 0; i < 9; ++i)
                     fit[i] += static_cast<Arithmetic>(weights[i]) * difference;
             }
-            using Stored = typename std::remove_cvref_t<decltype(gradients(cell, component))>::value_type;
-            gradients(cell, component) = {static_cast<Stored>(fit[0]), static_cast<Stored>(fit[1]),
-                                          static_cast<Stored>(fit[2])};
-            hessians(cell, component) = {static_cast<Stored>(fit[3]), static_cast<Stored>(fit[4]),
-                                         static_cast<Stored>(fit[5]), static_cast<Stored>(fit[6]),
-                                         static_cast<Stored>(fit[7]), static_cast<Stored>(fit[8])};
+            const auto& field = derivatives[component];
+            using Stored = typename Fields::value_type::value_type;
+            for (int i = 0; i < 9; ++i)
+                field(cell, i) = static_cast<Stored>(fit[i]);
         }
     }
 };
@@ -105,7 +135,7 @@ struct FitCellPolynomial {
 /// store zero Hessians; the constant fallback also stores a zero gradient.
 template <class Arithmetic = AccumulationReal, class Exec, class Values, std::size_t Components, class Real>
 void compute_quadratic_coefficients_async(const Exec& exec, const QuadraticPlan<Exec>& plan, Values values,
-                                          const QuadraticCoefficients<Exec, Components, Real>& output,
+                                          QuadraticCoefficients<Exec, Components, Real>& output,
                                           CellRange range = {}) {
     static_assert(std::is_floating_point_v<Arithmetic> && Values::components == Components);
     mpi::require(Kokkos::is_initialized() && !Kokkos::is_finalized(), "Polynomial fit: inactive Kokkos");
@@ -118,13 +148,12 @@ void compute_quadratic_coefficients_async(const Exec& exec, const QuadraticPlan<
     mpi::require(output.size() >= range.end, "Polynomial fit: coefficient extent is too short");
 
     const auto stencil = plan.view();
-    const auto gradients = output.gradients();
-    const auto hessians = output.hessians();
-    using Kernel = detail::FitCellPolynomial<Arithmetic, decltype(stencil), Values, decltype(gradients), decltype(hessians)>;
+    const auto derivatives = output.field_views();
+    using Kernel = detail::FitCellPolynomial<Arithmetic, decltype(stencil), Values, decltype(derivatives)>;
     using Policy = Kokkos::RangePolicy<Exec, Kokkos::IndexType<std::size_t>>;
     mpi::guarded([&] {
         Kokkos::parallel_for("reconstruction/fit_quadratic", Policy(exec, range.begin, range.end),
-                             Kernel{stencil, values, gradients, hessians});
+                             Kernel{stencil, values, derivatives});
     });
 }
 

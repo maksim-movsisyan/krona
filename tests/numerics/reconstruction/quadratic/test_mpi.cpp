@@ -56,7 +56,7 @@ KOKKOS_INLINE_FUNCTION double polynomial(rec::Vector<double> p) {
            4 * p.x * p.y - 5 * p.x * p.z + 6 * p.y * p.z + 3 * p.z;
 }
 
-/// @brief Reproduces a quadratic on both sides of a partition using the ordinary one-layer halo.
+/// @brief Reproduces two quadratic fields across the partition using the ordinary one-layer halo.
 void distributed(const Exec& exec) {
     const auto comm = mpi::CommView::world();
     test::equal(comm.size(), 2, "two MPI ranks");
@@ -79,14 +79,13 @@ void distributed(const Exec& exec) {
     const rec::QuadraticPlan plan(stencil, exec);
     const mesh::device::MeshStorage<Exec> mesh_storage(part, {}, exec);
     const mesh::device::AuxGeometryStorage moment_storage(moments, exec);
-    fields::FieldStorage<double, 1, Exec> field("averages", cells, fields::FieldLocation::Cell, exec);
-    fields::FieldStorage<double, 9, Exec> derivatives("halo derivatives", cells, fields::FieldLocation::Cell, exec);
-    const rec::QuadraticCoefficients<Exec, 1, double> coefficients(exec, cells);
-    const auto packed_derivatives = derivatives.view();
+    fields::FieldStorage<double, 2, Exec> field("averages", cells, fields::FieldLocation::Cell, exec);
+    rec::QuadraticCoefficients<Exec, 2, double> coefficients(exec, cells);
     halo::Exchange<double, Exec> values_halo(mesh_storage.view(), mesh_storage.halo_plan(), comm, 71, exec);
     halo::Exchange<double, Exec> derivatives_halo(mesh_storage.view(), mesh_storage.halo_plan(), comm, 72, exec);
     values_halo.add_field(field.view());
-    derivatives_halo.add_field(packed_derivatives);
+    for (const auto& derivatives : coefficients.field_views())
+        derivatives_halo.add_field(derivatives);
     values_halo.prepare();
     derivatives_halo.prepare();
 
@@ -98,40 +97,32 @@ void distributed(const Exec& exec) {
         const auto m = cell_moments(i);
         const rec::Vector<double> centre{mesh.geometry.cell_centroid_x(i), mesh.geometry.cell_centroid_y(i),
                                          mesh.geometry.cell_centroid_z(i)};
-        q(i, 0) = polynomial(centre) + m.xx - 2 * m.yy + 3 * m.zz + 4 * m.xy - 5 * m.xz + 6 * m.yz;
+        const double average = polynomial(centre) + m.xx - 2 * m.yy + 3 * m.zz + 4 * m.xy - 5 * m.xz + 6 * m.yz;
+        q(i, 0) = average;
+        q(i, 1) = 1 - 0.5 * average;
     });
     values_halo.exchange();
     const auto values = fields::pack(q.as_const());
     rec::compute_quadratic_coefficients_async(exec, plan, values, coefficients);
 
-    const auto gradients = coefficients.gradients();
-    const auto hessians = coefficients.hessians();
-    Kokkos::parallel_for("test/pack_derivatives", Policy(exec, 0, owned), KOKKOS_LAMBDA(std::size_t i) {
-        const auto g = gradients(i, 0);
-        const auto h = hessians(i, 0);
-        const double components[]{g.x, g.y, g.z, h.xx, h.yy, h.zz, h.xy, h.xz, h.yz};
-        for (int c = 0; c < 9; ++c)
-            packed_derivatives(i, c) = components[c];
-    });
     derivatives_halo.exchange();
-    Kokkos::parallel_for("test/unpack_derivatives", Policy(exec, owned, cells), KOKKOS_LAMBDA(std::size_t i) {
-        gradients(i, 0) = {packed_derivatives(i, 0), packed_derivatives(i, 1), packed_derivatives(i, 2)};
-        hessians(i, 0) = {packed_derivatives(i, 3), packed_derivatives(i, 4), packed_derivatives(i, 5),
-                          packed_derivatives(i, 6), packed_derivatives(i, 7), packed_derivatives(i, 8)};
-    });
 
     const auto formula = coefficients.formula(cell_moments);
     using Space = Exec::memory_space;
-    Kokkos::View<double*, Space> traces("halo traces", cells);
+    Kokkos::View<double*[2], Space> traces("halo traces", cells);
     const rec::Vector<double> offset{0.03, -0.02, 0.05};
     Kokkos::parallel_for("test/halo_traces", Policy(exec, 0, cells), KOKKOS_LAMBDA(std::size_t i) {
-        traces(i) = rec::evaluate_side<double>(formula, rec::PointSide<double>{i, offset}, values)[0];
+        const auto trace = rec::evaluate_side<double>(formula, rec::PointSide<double>{i, offset}, values);
+        traces(i, 0) = trace[0];
+        traces(i, 1) = trace[1];
     });
     const auto host = test::host_snapshot(exec, traces);
     constexpr double tolerance = std::is_same_v<GeometryReal, float> ? 2e-6 : 2e-12;
     for (std::size_t i = 0; i < cells; ++i) {
         const rec::Vector<double> centre{part.cell_centroid_x[i], part.cell_centroid_y[i], part.cell_centroid_z[i]};
-        test::near(host(i), polynomial(centre + offset), tolerance, "quadratic trace on an owned or ghost cell");
+        const double exact = polynomial(centre + offset);
+        test::near(host(i, 0), exact, tolerance, "first quadratic trace on an owned or ghost cell");
+        test::near(host(i, 1), 1 - 0.5 * exact, tolerance, "second quadratic trace on an owned or ghost cell");
     }
 }
 } // namespace

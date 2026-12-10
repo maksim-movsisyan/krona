@@ -141,7 +141,7 @@ void reproduce(const Exec& exec, bool tetrahedra) {
     }
     Kokkos::deep_copy(exec, data.view().kokkos_view(), averages);
     Kokkos::deep_copy(exec, points, points_host);
-    const rec::QuadraticCoefficients<Exec, N, double> coefficients(exec, cells);
+    rec::QuadraticCoefficients<Exec, N, double> coefficients(exec, cells);
     rec::compute_quadratic_coefficients_async<double>(exec, plan, values.as_const(), coefficients);
     const auto formula = coefficients.formula(geometry_storage.view().cell_second_moments);
     Kokkos::View<double**, Space> result("reconstructed values", 2 * faces, N);
@@ -197,7 +197,7 @@ double smooth_error(const Exec& exec, int width) {
     Kokkos::deep_copy(exec, values, host_values);
     Kokkos::deep_copy(exec, points, host_points);
     const auto pack = fields::pack(values).as_const();
-    const rec::QuadraticCoefficients<Exec, 1, double> coefficients(exec, cells);
+    rec::QuadraticCoefficients<Exec, 1, double> coefficients(exec, cells);
     rec::compute_quadratic_coefficients_async<double>(exec, plan, pack, coefficients);
     const auto formula = coefficients.formula(geometry_storage.view().cell_second_moments);
     Kokkos::View<double*, Space> traces("smooth face values", points.extent(0));
@@ -243,12 +243,12 @@ void fallback(const Exec& exec) {
     Kokkos::View<double*, Space> values("constant fallback input", plan.owned_cells());
     Kokkos::deep_copy(exec, values, 3.0);
     const auto pack = fields::pack(values);
-    const rec::QuadraticCoefficients<Exec, 1, double> output(exec, plan.owned_cells());
+    rec::QuadraticCoefficients<Exec, 1, double> output(exec, plan.owned_cells());
+    const auto field = output.field_views()[0].as_const().kokkos_view();
     rec::compute_quadratic_coefficients_async(exec, plan, pack, output);
-    const auto gradient = test::host_snapshot(exec, output.gradients().entries);
-    const auto hessian = test::host_snapshot(exec, output.hessians().entries);
-    test::equal(gradient(0, 0).norm2(), 0.0, "constant fit gradient");
-    test::equal(hessian(0, 0).xx, 0.0, "constant fit Hessian");
+    const auto constant_coefficients = test::host_snapshot(exec, field);
+    for (int c = 0; c < 9; ++c)
+        test::equal(constant_coefficients(0, c), 0.0, "constant fit derivative");
 
     auto host_values = Kokkos::create_mirror(values);
     for (std::size_t i = 0; i < host_values.extent(0); ++i)
@@ -256,12 +256,12 @@ void fallback(const Exec& exec) {
     Kokkos::deep_copy(exec, values, host_values);
     const rec::QuadraticPlan linear_plan(linear, exec);
     rec::compute_quadratic_coefficients_async(exec, linear_plan, pack, output);
-    const auto linear_gradient = test::host_snapshot(exec, output.gradients().entries);
-    const auto linear_hessian = test::host_snapshot(exec, output.hessians().entries);
-    test::near(linear_gradient(0, 0).x, 1.0, 1e-13, "linear fallback gradient x");
-    test::near(linear_gradient(0, 0).y, -2.0, 1e-13, "linear fallback gradient y");
-    test::near(linear_gradient(0, 0).z, 3.0, 1e-13, "linear fallback gradient z");
-    test::equal(linear_hessian(0, 0).xx, 0.0, "linear fallback Hessian");
+    const auto linear_coefficients = test::host_snapshot(exec, field);
+    test::near(linear_coefficients(0, 0), 1.0, 1e-13, "linear fallback gradient x");
+    test::near(linear_coefficients(0, 1), -2.0, 1e-13, "linear fallback gradient y");
+    test::near(linear_coefficients(0, 2), 3.0, 1e-13, "linear fallback gradient z");
+    for (int c = 3; c < 9; ++c)
+        test::equal(linear_coefficients(0, c), 0.0, "linear fallback Hessian");
 }
 
 /// @brief Fits one owned cell using explicitly supplied geometry and values beyond its owned prefix.
@@ -285,11 +285,11 @@ void imported_samples(const Exec& exec) {
     for (std::size_t i = 0; i < geometry.size(); ++i)
         host(i) = static_cast<StorageReal>(mean_polynomial(geometry[i], 0));
     Kokkos::deep_copy(exec, values, host);
-    const rec::QuadraticCoefficients<Exec, 1, double> output(exec, 1);
+    rec::QuadraticCoefficients<Exec, 1, double> output(exec, 1);
     rec::compute_quadratic_coefficients_async(exec, plan, fields::pack(values).as_const(), output);
-    const auto hessian = test::host_snapshot(exec, output.hessians().entries);
+    const auto derivatives = test::host_snapshot(exec, output.field_views()[0].kokkos_view());
     constexpr double tolerance = std::is_same_v<StorageReal, float> ? 5e-5 : 1e-12;
-    test::near(hessian(0, 0).xy, 4.0, tolerance, "cross derivative from imported averages");
+    test::near(derivatives(0, 6), 4.0, tolerance, "xy derivative from imported averages");
 }
 } // namespace
 

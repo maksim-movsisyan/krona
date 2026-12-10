@@ -147,7 +147,7 @@ const auto stencil = rec::build_mesh_quadratic_stencil(host, neighbours, moments
 const rec::QuadraticPlan plan(stencil, exec);
 const mesh::device::AuxGeometryStorage moment_storage(moments, exec);
 const auto cells = static_cast<std::size_t>(host.n_cells);
-const rec::QuadraticCoefficients<Exec, decltype(values)::components> coefficients(exec, cells);
+rec::QuadraticCoefficients<Exec, decltype(values)::components> coefficients(exec, cells);
 const auto quadratic = coefficients.formula(moment_storage.view().cell_second_moments);
 ```
 
@@ -159,7 +159,15 @@ For a custom graph, call `build_quadratic_stencil` with the geometry, neighbour 
 2. Call `rec::compute_quadratic_coefficients_async(exec, plan, values, coefficients)`. It writes the derivatives for the owned cells. The extra space is for the derivatives received from other ranks.
 3. Exchange the three gradient and six Hessian components per variable into the ghost slots. Each rank keeps its own weights. Once the derivatives are ready, use the formula with `PointSides` or evaluate it directly with a `PointSide`.
 
-`halo::Exchange` takes scalar fields or component packs. Pack the owned derivatives into scalar components before the exchange, then unpack the received components into the ghost slots of `QuadraticCoefficients`. Use the same local cell order for values, moments and derivatives. The [quadratic MPI test](../tests/numerics/reconstruction/quadratic/test_mpi.cpp) shows both exchanges on a mesh with the standard one-layer halo. See [halo exchange](HALO.md).
+`QuadraticCoefficients` stores one nine-component field per reconstructed variable. Register those fields with `halo::Exchange` during setup. The exchange writes directly to the derivative fields read by the formula.
+
+```cpp
+for (const auto& field : coefficients.field_views())
+    derivatives_halo.add_field(field);
+derivatives_halo.prepare();
+```
+
+Use the same local cell order for values, moments and derivatives. Keep `coefficients` alive for the formula and the halo exchanger. The [quadratic MPI test](../tests/numerics/reconstruction/quadratic/test_mpi.cpp) shows both exchanges on a mesh with the standard one-layer halo. See [halo exchange](HALO.md).
 
 ## 5. Prepare QUICK weights
 
