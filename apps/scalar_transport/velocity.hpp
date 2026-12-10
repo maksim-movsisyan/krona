@@ -8,13 +8,18 @@
 namespace krona::apps::scalar_transport {
 
 inline constexpr double gaussian_speed = 0.8;
-inline constexpr double smooth_advection_speed = 1.0;
+inline constexpr double axial_advection_speed = 1.0;
+
+/// @brief Identifies the channel cases initialized from exact cell averages.
+KOKKOS_INLINE_FUNCTION bool is_axial_advection(Case problem) {
+    return problem == Case::smooth_advection || problem == Case::discontinuous_advection;
+}
 
 /// @brief Prescribed velocity at a face centre and time. Customize the custom case here.
 template<class Real>
 KOKKOS_INLINE_FUNCTION math::Vector3<Real> velocity(Case problem, Real /*x*/, Real /*y*/, Real /*z*/, Real /*time*/) {
     if (problem == Case::gaussian) return {static_cast<Real>(gaussian_speed), Real{0}, Real{0}};
-    if (problem == Case::smooth_advection) return {static_cast<Real>(smooth_advection_speed), Real{0}, Real{0}};
+    if (is_axial_advection(problem)) return {static_cast<Real>(axial_advection_speed), Real{0}, Real{0}};
     return {};
 }
 
@@ -38,7 +43,7 @@ struct MassFlux {
 /// @brief Binds the prescribed velocity to the mesh's boundary patches.
 template<class Real>
 [[nodiscard]] MassFlux<Real> make_mass_flux(Case problem, Real density, const boundary::PatchCatalog& catalog) {
-    if (problem != Case::gaussian && problem != Case::smooth_advection) return {problem, density, {}};
+    if (problem != Case::gaussian && !is_axial_advection(problem)) return {problem, density, {}};
     for (const auto& patch : catalog.patches())
         if (patch.name == "walls") return {problem, density, patch.range};
     mpi::fatal("Scalar transport: advection channel requires the walls patch");

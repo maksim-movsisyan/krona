@@ -110,21 +110,31 @@ void report_solution(const Options& options, const ts::Configuration& config, co
 
     if (exact_available) {
         const double diffusivity = config.diffusion_enabled ? config.diffusion/config.density : 0;
+        const bool check_bounds = final_step && options.problem == Case::discontinuous_advection;
         exact.resize(count);
         error.resize(count);
         double squared = 0, volume = 0, maximum = 0;
+        double minimum_value = std::numeric_limits<double>::infinity();
+        double maximum_value = -std::numeric_limits<double>::infinity();
+        double transition_volume = 0;
         for (std::size_t i = 0; i < count; ++i) {
-            exact[i] = options.problem == Case::smooth_advection
-                ? smooth_advection_average(intervals[i][0], intervals[i][1], static_cast<double>(time))
+            exact[i] = is_axial_advection(options.problem)
+                ? advection_cell_average(options.problem, intervals[i][0], intervals[i][1], static_cast<double>(time))
                 : analytic_solution(options.problem, static_cast<double>(host.cell_centroid_x[i]),
                     static_cast<double>(host.cell_centroid_y[i]), static_cast<double>(host.cell_centroid_z[i]),
                     static_cast<double>(time), diffusivity);
-            error[i] = static_cast<double>(values(i))-exact[i];
+            const double value = static_cast<double>(values(i));
+            error[i] = value - exact[i];
             const double cell_volume = static_cast<double>(host.cell_volume[i]);
             if (final_step) {
                 squared += cell_volume*error[i]*error[i];
                 volume += cell_volume;
                 maximum = std::max(maximum, std::abs(error[i]));
+            }
+            if (check_bounds) {
+                minimum_value = std::min(minimum_value, value);
+                maximum_value = std::max(maximum_value, value);
+                if (value > 0.1 && value < 0.9) transition_volume += cell_volume;
             }
         }
         if (final_step) {
@@ -134,6 +144,17 @@ void report_solution(const Options& options, const ts::Configuration& config, co
             if (comm.rank() == 0)
                 std::fprintf(stderr, "KRONA scalar_transport: analytic error at t=%.8g: RMS=%.8g, Linf=%.8g\n",
                     static_cast<double>(time), std::sqrt(global_squared/global_volume), global_maximum);
+
+            if (check_bounds) {
+                const double minimum = mpi::allreduce<mpi::Reduction::min>(comm, minimum_value);
+                const double peak = mpi::allreduce<mpi::Reduction::max>(comm, maximum_value);
+                const double transition = mpi::allreduce<mpi::Reduction::sum>(comm, transition_volume);
+                if (comm.rank() == 0)
+                    std::fprintf(stderr, "KRONA scalar_transport: pulse bounds: min=%.8g, max=%.8g, "
+                        "undershoot=%.8g, overshoot=%.8g, transition_volume_percent=%.8g\n",
+                        minimum, peak, std::max(0.0, -minimum), std::max(0.0, peak - 1.0),
+                        100.0 * transition / global_volume);
+            }
         }
         output.push_back(io::vtk::field(exact_name, std::span{exact}));
         output.push_back(io::vtk::field(error_name, std::span{error}));
@@ -168,9 +189,9 @@ int solve(const Options& options, mpi::CommView comm) {
                      "Scalar transport: diffusion case requires diffusion only");
         mpi::require(options.problem != Case::gaussian || config.convection_enabled,
                      "Scalar transport: gaussian case requires convection");
-        mpi::require(options.problem != Case::smooth_advection ||
+        mpi::require(!is_axial_advection(options.problem) ||
                          (config.convection_enabled && !config.diffusion_enabled),
-                     "Scalar transport: smooth_advection requires convection only");
+                     "Scalar transport: advection pulse cases require convection only");
     }
 
     const Exec exec;
@@ -223,11 +244,11 @@ int solve(const Options& options, mpi::CommView comm) {
     const auto q_owned = Kokkos::subview(q, std::pair<std::size_t, std::size_t>{0, owned});
     const auto problem = options.problem;
     std::vector<std::array<double, 2>> intervals;
-    if (problem == Case::smooth_advection) {
-        intervals = smooth_advection_intervals(host);
+    if (is_axial_advection(problem)) {
+        intervals = advection_cell_intervals(host);
         auto averages = Kokkos::create_mirror(q_owned);
         for (std::size_t i = 0; i < owned; ++i)
-            averages(i) = static_cast<StorageReal>(smooth_advection_average(intervals[i][0], intervals[i][1], 0));
+            averages(i) = static_cast<StorageReal>(advection_cell_average(problem, intervals[i][0], intervals[i][1], 0));
         Kokkos::deep_copy(exec, q_owned, averages);
         exec.fence("scalar transport: initial averages ready");
     } else {

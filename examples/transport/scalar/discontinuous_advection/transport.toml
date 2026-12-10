@@ -1,0 +1,23 @@
+[scalars.phi.physics]
+density = 1.0
+convection = true
+diffusion = false
+
+[scalars.phi.time]
+scheme = "backward_euler"
+dt = 0.0003125
+steps = 1600
+
+[scalars.phi.numerics.gradient]
+method = "none"
+
+[scalars.phi.numerics.reconstruction]
+method = "quadratic"
+cell_limiter = "barth_jespersen"
+
+[scalars.phi.outer_iteration]
+iterations = 3
+
+[scalars.phi.output]
+directory = "out/discontinuous_advection/quadratic"
+every = 100

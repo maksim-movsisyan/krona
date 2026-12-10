@@ -7,7 +7,7 @@ namespace krona::apps::scalar_transport {
 
 enum class Verbosity : int { quiet, summary, detailed };
 enum class CliAction : int { run, help, error };
-enum class Case : int { custom, diffusion, gaussian, smooth_advection };
+enum class Case : int { custom, diffusion, gaussian, smooth_advection, discontinuous_advection };
 
 struct Options {
     std::string mesh;
