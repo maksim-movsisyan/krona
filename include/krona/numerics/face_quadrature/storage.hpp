@@ -5,12 +5,14 @@
 
 namespace krona::numerics::face_quadrature {
 
-/// @brief Reads prepared points by local face and slot on the execution space.
+/// @brief Reads prepared samples and the common mesh normal on the execution space.
 template<class Space>
 struct PreparedRule {
     using memory_space = Space;
+    using NormalArray = Kokkos::View<const GeometryReal*, Space, Kokkos::MemoryUnmanaged>;
     Kokkos::View<const std::size_t*, Space> offsets;
-    Kokkos::View<const Point*, Space> points;
+    Kokkos::View<const Sample*, Space> points;
+    NormalArray normal_x, normal_y, normal_z;
 
     KOKKOS_INLINE_FUNCTION std::size_t size() const {
         return offsets.extent(0) == 0 ? 0 : offsets.extent(0) - 1;
@@ -23,7 +25,8 @@ struct PreparedRule {
 
     KOKKOS_INLINE_FUNCTION Point point(std::size_t face, std::size_t slot) const {
         KOKKOS_ASSERT(face < size() && slot < point_count(face));
-        return points(offsets(face) + slot);
+        const auto& sample = points(offsets(face) + slot);
+        return {sample.offset, {normal_x(face), normal_y(face), normal_z(face)}, sample.weight};
     }
 };
 
@@ -32,7 +35,7 @@ template<class Exec>
 class FaceQuadratureStorage {
     using Space = typename Exec::memory_space;
     Kokkos::View<std::size_t*, Space> offsets_;
-    Kokkos::View<Point*, Space> points_;
+    Kokkos::View<Sample*, Space> points_;
 
     template<class View, class Input>
     static void upload(const Exec& exec, View view, const Input& input) {
@@ -60,7 +63,17 @@ public:
         });
     }
 
-    [[nodiscard]] PreparedRule<Space> view() const { return {offsets_, points_}; }
+    /// @brief Binds the owner normals from the device mesh geometry in the same face order.
+    /// Keep the normal arrays alive until kernels using the view complete.
+    template<class Geometry>
+    [[nodiscard]] PreparedRule<Space> view(const Geometry& geometry) const {
+        const auto faces = offsets_.extent(0) - 1;
+        mpi::require(geometry.face_normal_x.extent(0) == faces && geometry.face_normal_y.extent(0) == faces &&
+                     geometry.face_normal_z.extent(0) == faces, "Face quadrature: missing mesh face normals");
+        using Normals = typename PreparedRule<Space>::NormalArray;
+        return {offsets_, points_, Normals{geometry.face_normal_x}, Normals{geometry.face_normal_y},
+                Normals{geometry.face_normal_z}};
+    }
 };
 
 } // namespace krona::numerics::face_quadrature

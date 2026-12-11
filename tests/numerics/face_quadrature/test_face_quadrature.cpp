@@ -86,11 +86,20 @@ void quad(const Exec&) {
     mesh::host::MeshPart trapezoid;
     constexpr std::array nodes{Vector{0, 0, 0}, Vector{1, 0, 0}, Vector{1, 2, 0}, Vector{0, 1, 0}};
     add_face(trapezoid, nodes, {5.0/9, 7.0/9, 0}, {0, 0, 1}, 1.5);
-    const auto fan = fq::build_face_quadrature(trapezoid);
-    test::equal(fan.points.size(), std::size_t{24}, "quad fan point count");
-    test::near(monomial_integral(fan, trapezoid, 0, 0), 1.5, tolerance, "trapezoid area");
-    test::near(monomial_integral(fan, trapezoid, 3, 0), 0.45, tolerance, "trapezoid x cubed");
-    test::near(monomial_integral(fan, trapezoid, 0, 3), 1.55, tolerance, "trapezoid y cubed");
+    const auto general = fq::build_face_quadrature(trapezoid);
+    test::equal(general.points.size(), std::size_t{9}, "bilinear quad point count");
+    // Integrate over y in [0, 1+x] and expand the resulting power of 1+x.
+    for (int x = 0; x <= 4; ++x) {
+        for (int y = 0; x + y <= 4; ++y) {
+            double exact = 0;
+            int binomial = 1;
+            for (int k = 0; k <= y + 1; ++k) {
+                exact += static_cast<double>(binomial) / (x + k + 1);
+                binomial = binomial * (y + 1 - k) / (k + 1);
+            }
+            test::near(monomial_integral(general, trapezoid, x, y), exact / (y + 1), tolerance, "trapezoid moment");
+        }
+    }
 }
 
 void warped(const Exec&) {
@@ -113,18 +122,16 @@ void warped(const Exec&) {
     other.face_normal_y[0] *= -1;
     other.face_normal_z[0] *= -1;
     const auto reversed = fq::build_face_quadrature(other);
-    Vector area;
-    test::equal(rule.points.size(), std::size_t{24}, "warped fan point count");
+    double projected_area = 0;
+    test::equal(rule.points.size(), std::size_t{9}, "warped quad point count");
     test::equal(reversed.points.size(), rule.points.size(), "mirrored point count");
     for (std::size_t i = 0; i < rule.points.size(); ++i) {
         const auto a = rule.points[i], b = reversed.points[i];
         test::equal(a.weight, b.weight, "matching area weight by slot");
         test::equal((a.offset - b.offset).norm2(), GeometryReal{0}, "matching point by slot");
-        test::equal((a.normal + b.normal).norm2(), GeometryReal{0}, "opposite owner normals by slot");
-        test::near<double>(a.normal.norm(), 1.0, tolerance, "local unit normal");
-        area += math::cast<double>(a.normal) * a.weight;
+        projected_area += a.weight;
     }
-    test::near((area - exact_area).norm(), 0.0, tolerance, "integrated area vector");
+    test::near(projected_area, exact_area.norm(), tolerance, "projected area of a warped face");
 }
 
 struct Geometry {
@@ -149,16 +156,13 @@ void check_device_rule(const Exec& exec, Rule rule, std::size_t first_count, std
     test::equal(host(0, 0), static_cast<double>(first_count), "first sample count on device");
     test::equal(host(1, 0), static_cast<double>(second_count), "second sample count on device");
     test::near(host(0, 1), 0.5, tolerance, "first face area on device");
-    test::near(host(1, 1), 2.0, tolerance, "second face area on device");
+    test::near(host(1, 1), -2.0, tolerance, "second oriented face area on device");
 }
 
 void prepared(const Exec& exec) {
     mesh::host::MeshPart mesh;
     add_face(mesh, triangle_nodes, {1.0/3, 1.0/3, 2}, {0, 0, 1}, 0.5);
     add_face(mesh, quad_nodes, {1, 0.5, 3}, {0, 0, 1}, 2);
-    const fq::FaceQuadratureStorage prepared(fq::build_face_quadrature(mesh), exec);
-    check_device_rule(exec, prepared.view(), 6, 4);
-
     using Array = Kokkos::View<GeometryReal*, Space>;
     const Geometry geometry{Array("area", 2), Array("nx", 2), Array("ny", 2), Array("nz", 2)};
     auto areas = Kokkos::create_mirror(geometry.face_area);
@@ -167,11 +171,17 @@ void prepared(const Exec& exec) {
     Kokkos::deep_copy(exec, geometry.face_area, areas);
     Kokkos::deep_copy(exec, geometry.face_normal_x, GeometryReal{0});
     Kokkos::deep_copy(exec, geometry.face_normal_y, GeometryReal{0});
-    Kokkos::deep_copy(exec, geometry.face_normal_z, GeometryReal{1});
+    auto normals_z = Kokkos::create_mirror(geometry.face_normal_z);
+    normals_z(0) = 1;
+    normals_z(1) = -1;
+    Kokkos::deep_copy(exec, geometry.face_normal_z, normals_z);
+
+    const fq::FaceQuadratureStorage prepared(fq::build_face_quadrature(mesh), exec);
+    check_device_rule(exec, prepared.view(geometry), 6, 4);
     check_device_rule(exec, fq::CentroidRule{geometry}, 1, 1);
 
     const fq::FaceQuadratureStorage empty(fq::build_face_quadrature({}), exec);
-    test::equal(empty.view().size(), std::size_t{0}, "empty partition");
+    test::equal(empty.view(Geometry{}).size(), std::size_t{0}, "empty partition");
 }
 
 } // namespace

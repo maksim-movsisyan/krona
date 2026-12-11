@@ -5,7 +5,13 @@
 
 namespace krona::numerics::face_quadrature {
 
-/// @brief One sample of an area integral in the local face coordinate system.
+/// @brief Stored quadrature coordinates and weight, shared with the host builder.
+struct Sample {
+    math::Vector3<GeometryReal> offset;  ///< Displacement from the stored face centroid.
+    GeometryReal weight = 0;             ///< Area weight, including the surface Jacobian.
+};
+
+/// @brief One quadrature sample with the common mesh normal for its face.
 struct Point {
     math::Vector3<GeometryReal> offset;  ///< Displacement from the stored face centroid.
     math::Vector3<GeometryReal> normal;  ///< Unit normal oriented out of the face owner.
