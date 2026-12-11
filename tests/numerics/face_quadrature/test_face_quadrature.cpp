@@ -1,0 +1,183 @@
+#include "common/test_support.hpp"
+#include "common/view_snapshot.hpp"
+
+#include <krona/mesh/host/mesh_part.hpp>
+#include <krona/numerics/face_quadrature.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <span>
+
+namespace {
+
+using namespace krona;
+using test::Exec;
+namespace fq = numerics::face_quadrature;
+using Vector = math::Vector3<double>;
+using Space = Exec::memory_space;
+using Policy = Kokkos::RangePolicy<Exec, Kokkos::IndexType<std::size_t>>;
+constexpr double tolerance = 64 * std::numeric_limits<GeometryReal>::epsilon();
+
+constexpr std::array triangle_nodes{Vector{0, 0, 2}, Vector{1, 0, 2}, Vector{0, 1, 2}};
+constexpr std::array quad_nodes{Vector{0, 0, 3}, Vector{2, 0, 3}, Vector{2, 1, 3}, Vector{0, 1, 3}};
+
+void add_face(mesh::host::MeshPart& mesh, std::span<const Vector> vertices, Vector midpoint, Vector normal,
+              double area) {
+    for (const auto p : vertices) {
+        const auto node = mesh.n_nodes++;
+        mesh.face_nodes.push_back(node);
+        mesh.node_gid.push_back(node);
+        mesh.node_x.push_back(static_cast<GeometryReal>(p.x));
+        mesh.node_y.push_back(static_cast<GeometryReal>(p.y));
+        mesh.node_z.push_back(static_cast<GeometryReal>(p.z));
+    }
+    ++mesh.n_faces;
+    mesh.face_nodes_offsets.push_back(mesh.face_nodes.size());
+    mesh.face_type.push_back(vertices.size() == 3 ? mesh::CellType::TRI : mesh::CellType::QUAD);
+    mesh.face_centroid_x.push_back(static_cast<GeometryReal>(midpoint.x));
+    mesh.face_centroid_y.push_back(static_cast<GeometryReal>(midpoint.y));
+    mesh.face_centroid_z.push_back(static_cast<GeometryReal>(midpoint.z));
+    mesh.face_normal_x.push_back(static_cast<GeometryReal>(normal.x));
+    mesh.face_normal_y.push_back(static_cast<GeometryReal>(normal.y));
+    mesh.face_normal_z.push_back(static_cast<GeometryReal>(normal.z));
+    mesh.face_area.push_back(static_cast<GeometryReal>(area));
+}
+
+double monomial_integral(const fq::FaceQuadratureData& rule, const mesh::host::MeshPart& mesh, int x, int y) {
+    double sum = 0;
+    for (const auto p : rule.points) {
+        const double px = static_cast<double>(mesh.face_centroid_x[0]) + p.offset.x;
+        const double py = static_cast<double>(mesh.face_centroid_y[0]) + p.offset.y;
+        sum += p.weight * std::pow(px, x) * std::pow(py, y);
+    }
+    return sum;
+}
+
+void triangle(const Exec&) {
+    mesh::host::MeshPart mesh;
+    add_face(mesh, triangle_nodes, {1.0/3, 1.0/3, 2}, {0, 0, 1}, 0.5);
+    const auto rule = fq::build_face_quadrature(mesh);
+    test::equal(rule.points.size(), std::size_t{6}, "triangle point count");
+
+    // Exact moments on the unit reference triangle are a! b! / (a+b+2)!.
+    constexpr std::array factorial{1, 1, 2, 6, 24, 120, 720};
+    for (int x = 0; x <= 4; ++x) {
+        for (int y = 0; x + y <= 4; ++y) {
+            const double exact = static_cast<double>(factorial[x] * factorial[y]) / factorial[x+y+2];
+            test::near(monomial_integral(rule, mesh, x, y), exact, tolerance, "triangle moment");
+        }
+    }
+}
+
+void quad(const Exec&) {
+    mesh::host::MeshPart rectangle;
+    add_face(rectangle, quad_nodes, {1, 0.5, 3}, {0, 0, 1}, 2);
+    const auto rule = fq::build_face_quadrature(rectangle);
+    test::equal(rule.points.size(), std::size_t{4}, "parallelogram point count");
+    for (int x = 0; x <= 3; ++x) {
+        for (int y = 0; y <= 3; ++y) {
+            const double exact = std::pow(2., x + 1) / ((x + 1) * (y + 1));
+            test::near(monomial_integral(rule, rectangle, x, y), exact, tolerance, "rectangle moment");
+        }
+    }
+
+    mesh::host::MeshPart trapezoid;
+    constexpr std::array nodes{Vector{0, 0, 0}, Vector{1, 0, 0}, Vector{1, 2, 0}, Vector{0, 1, 0}};
+    add_face(trapezoid, nodes, {5.0/9, 7.0/9, 0}, {0, 0, 1}, 1.5);
+    const auto fan = fq::build_face_quadrature(trapezoid);
+    test::equal(fan.points.size(), std::size_t{24}, "quad fan point count");
+    test::near(monomial_integral(fan, trapezoid, 0, 0), 1.5, tolerance, "trapezoid area");
+    test::near(monomial_integral(fan, trapezoid, 3, 0), 0.45, tolerance, "trapezoid x cubed");
+    test::near(monomial_integral(fan, trapezoid, 0, 3), 1.55, tolerance, "trapezoid y cubed");
+}
+
+void warped(const Exec&) {
+    constexpr std::array nodes{Vector{0, 0, 0}, Vector{1, 0, 0}, Vector{1, 1, 0.25}, Vector{0, 1, 0}};
+    const Vector exact_area{-0.125, -0.125, 1};
+    mesh::host::MeshPart mesh;
+    add_face(mesh, nodes, {0.5, 0.5, 0.0625}, exact_area / exact_area.norm(), exact_area.norm());
+    const auto rule = fq::build_face_quadrature(mesh);
+
+    // Simulate the other owner of a cut face with reversed winding and different local node IDs.
+    auto other = mesh;
+    std::reverse(other.face_nodes.begin(), other.face_nodes.end());
+    std::rotate(other.face_nodes.begin(), other.face_nodes.begin() + 1, other.face_nodes.end());
+    for (auto& node : other.face_nodes) node = other.n_nodes - 1 - node;
+    std::reverse(other.node_gid.begin(), other.node_gid.end());
+    std::reverse(other.node_x.begin(), other.node_x.end());
+    std::reverse(other.node_y.begin(), other.node_y.end());
+    std::reverse(other.node_z.begin(), other.node_z.end());
+    other.face_normal_x[0] *= -1;
+    other.face_normal_y[0] *= -1;
+    other.face_normal_z[0] *= -1;
+    const auto reversed = fq::build_face_quadrature(other);
+    Vector area;
+    test::equal(rule.points.size(), std::size_t{24}, "warped fan point count");
+    test::equal(reversed.points.size(), rule.points.size(), "mirrored point count");
+    for (std::size_t i = 0; i < rule.points.size(); ++i) {
+        const auto a = rule.points[i], b = reversed.points[i];
+        test::equal(a.weight, b.weight, "matching area weight by slot");
+        test::equal((a.offset - b.offset).norm2(), GeometryReal{0}, "matching point by slot");
+        test::equal((a.normal + b.normal).norm2(), GeometryReal{0}, "opposite owner normals by slot");
+        test::near<double>(a.normal.norm(), 1.0, tolerance, "local unit normal");
+        area += math::cast<double>(a.normal) * a.weight;
+    }
+    test::near((area - exact_area).norm(), 0.0, tolerance, "integrated area vector");
+}
+
+struct Geometry {
+    Kokkos::View<GeometryReal*, Space> face_area, face_normal_x, face_normal_y, face_normal_z;
+};
+
+template<class Rule>
+void check_device_rule(const Exec& exec, Rule rule, std::size_t first_count, std::size_t second_count) {
+    test::equal(rule.size(), std::size_t{2}, "prepared face count");
+    Kokkos::View<double*[2], Space> result("face quadrature test", 2);
+    Kokkos::parallel_for(Policy(exec, 0, 2), KOKKOS_LAMBDA(std::size_t face) {
+        const auto count = rule.point_count(face);
+        double area = 0;
+        for (std::size_t slot = 0; slot < count; ++slot) {
+            const auto p = rule.point(face, slot);
+            area += p.weight * p.normal.z;
+        }
+        result(face, 0) = static_cast<double>(count);
+        result(face, 1) = area;
+    });
+    const auto host = test::host_snapshot(exec, result);
+    test::equal(host(0, 0), static_cast<double>(first_count), "first sample count on device");
+    test::equal(host(1, 0), static_cast<double>(second_count), "second sample count on device");
+    test::near(host(0, 1), 0.5, tolerance, "first face area on device");
+    test::near(host(1, 1), 2.0, tolerance, "second face area on device");
+}
+
+void prepared(const Exec& exec) {
+    mesh::host::MeshPart mesh;
+    add_face(mesh, triangle_nodes, {1.0/3, 1.0/3, 2}, {0, 0, 1}, 0.5);
+    add_face(mesh, quad_nodes, {1, 0.5, 3}, {0, 0, 1}, 2);
+    const fq::FaceQuadratureStorage prepared(fq::build_face_quadrature(mesh), exec);
+    check_device_rule(exec, prepared.view(), 6, 4);
+
+    using Array = Kokkos::View<GeometryReal*, Space>;
+    const Geometry geometry{Array("area", 2), Array("nx", 2), Array("ny", 2), Array("nz", 2)};
+    auto areas = Kokkos::create_mirror(geometry.face_area);
+    areas(0) = 0.5;
+    areas(1) = 2;
+    Kokkos::deep_copy(exec, geometry.face_area, areas);
+    Kokkos::deep_copy(exec, geometry.face_normal_x, GeometryReal{0});
+    Kokkos::deep_copy(exec, geometry.face_normal_y, GeometryReal{0});
+    Kokkos::deep_copy(exec, geometry.face_normal_z, GeometryReal{1});
+    check_device_rule(exec, fq::CentroidRule{geometry}, 1, 1);
+
+    const fq::FaceQuadratureStorage empty(fq::build_face_quadrature({}), exec);
+    test::equal(empty.view().size(), std::size_t{0}, "empty partition");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    const std::array cases{krona::test::Case{"triangle", triangle}, krona::test::Case{"quad", quad},
+                           krona::test::Case{"warped", warped}, krona::test::Case{"prepared", prepared}};
+    return krona::test::run(argc, argv, "numerics.face_quadrature", cases);
+}

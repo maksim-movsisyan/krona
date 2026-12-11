@@ -718,6 +718,12 @@ krona_interface(flow krona::math krona::build_config)
     #=== NUMERICS ===
     #================
 krona_interface(gradient krona::mesh_device krona::fields krona::math)
+add_library(krona_face_quadrature STATIC src/numerics/face_quadrature/mesh_rule.cpp)
+add_library(krona::face_quadrature ALIAS krona_face_quadrature)
+krona_public_headers(krona_face_quadrature PUBLIC)
+target_link_libraries(krona_face_quadrature
+    PUBLIC krona::math krona::execution krona::mpi krona::mesh_types
+    PRIVATE krona::warnings)
 krona_interface(reconstruction krona::math krona::fields)
 krona_interface(reconstruction_mesh krona::reconstruction krona::mesh_device)
 krona_interface(riemann krona::execution krona::mpi krona::thermodynamics krona::flow)
