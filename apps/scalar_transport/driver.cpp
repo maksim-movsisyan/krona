@@ -94,7 +94,7 @@ linalg::SolverOptions solver_options(const ts::LinearOptions& input) {
 /// @brief Copies the owned field for output or final analytic error diagnostics.
 template<class Field>
 void report_solution(const Options& options, const ts::Configuration& config, const mesh::host::MeshPart& host,
-                     Field owned_field, std::span<const std::array<double, 2>> intervals,
+                     Field owned_field, std::span<const AdvectionCellIntervals> intervals,
                      Real time, const std::filesystem::path& directory,
                      bool final_step, mpi::CommView comm) {
     const bool exact_available = has_analytic_solution(options.problem);
@@ -119,7 +119,7 @@ void report_solution(const Options& options, const ts::Configuration& config, co
         double transition_volume = 0;
         for (std::size_t i = 0; i < count; ++i) {
             exact[i] = is_axial_advection(options.problem)
-                ? advection_cell_average(options.problem, intervals[i][0], intervals[i][1], static_cast<double>(time))
+                ? advection_cell_average(options.problem, intervals[i], static_cast<double>(time))
                 : analytic_solution(options.problem, static_cast<double>(host.cell_centroid_x[i]),
                     static_cast<double>(host.cell_centroid_y[i]), static_cast<double>(host.cell_centroid_z[i]),
                     static_cast<double>(time), diffusivity);
@@ -243,12 +243,12 @@ int solve(const Options& options, mpi::CommView comm) {
     const auto q = phi.view().component(0);
     const auto q_owned = Kokkos::subview(q, std::pair<std::size_t, std::size_t>{0, owned});
     const auto problem = options.problem;
-    std::vector<std::array<double, 2>> intervals;
+    std::vector<AdvectionCellIntervals> intervals;
     if (is_axial_advection(problem)) {
         intervals = advection_cell_intervals(host);
         auto averages = Kokkos::create_mirror(q_owned);
         for (std::size_t i = 0; i < owned; ++i)
-            averages(i) = static_cast<StorageReal>(advection_cell_average(problem, intervals[i][0], intervals[i][1], 0));
+            averages(i) = static_cast<StorageReal>(advection_cell_average(problem, intervals[i], 0));
         Kokkos::deep_copy(exec, q_owned, averages);
         exec.fence("scalar transport: initial averages ready");
     } else {
@@ -266,6 +266,7 @@ int solve(const Options& options, mpi::CommView comm) {
     solver_config.diffusion_geometry = {config.require_orthogonal, config.orthogonality_tolerance};
     solver_config.gradient = config.gradient;
     solver_config.reconstruction = config.reconstruction;
+    solver_config.convection_quadrature = config.convection_quadrature;
     solver_config.time_scheme = config.time_scheme;
     solver_config.time_step = config.time_step;
     solver_config.outer = config.outer;

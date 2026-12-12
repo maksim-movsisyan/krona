@@ -22,10 +22,15 @@ struct Reconstruction {
     /// @param from_owner True when the donor is the owner of the face.
     template <class Real>
     KOKKOS_INLINE_FUNCTION Real interior(const InteriorFaceContext<Real>& context, bool from_owner) const {
+        return interior<Real>(numerics::reconstruction::FacePoint<>{static_cast<std::size_t>(context.face)},
+                              from_owner);
+    }
+
+    template <class Real>
+    KOKKOS_INLINE_FUNCTION Real interior(numerics::reconstruction::FacePoint<> point, bool from_owner) const {
         namespace rec = numerics::reconstruction;
         const auto side = from_owner ? rec::FaceSide::Owner : rec::FaceSide::Neighbour;
-        return traces.template inner_increment<Real>(values, rec::FacePoint<>{static_cast<std::size_t>(context.face)},
-                                                     side, component);
+        return traces.template inner_increment<Real>(values, point, side, component);
     }
 
     /// @brief Returns the increment from the adjacent cell centre to an outflow face.
@@ -33,8 +38,12 @@ struct Reconstruction {
     /// @param context Boundary face for which to evaluate the increment.
     template <class Real>
     KOKKOS_INLINE_FUNCTION Real boundary(const boundary::FaceContext<Real>& context) const {
-        return traces.template boundary_increment<Real>(
-            values, numerics::reconstruction::FacePoint<>{static_cast<std::size_t>(context.face)}, component);
+        return boundary<Real>(numerics::reconstruction::FacePoint<>{static_cast<std::size_t>(context.face)});
+    }
+
+    template <class Real>
+    KOKKOS_INLINE_FUNCTION Real boundary(numerics::reconstruction::FacePoint<> point) const {
+        return traces.template boundary_increment<Real>(values, point, component);
     }
 };
 

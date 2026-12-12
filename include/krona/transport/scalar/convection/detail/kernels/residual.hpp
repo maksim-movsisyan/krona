@@ -1,7 +1,7 @@
 #pragma once
 
 #include <krona/boundary/geometry_view.hpp>
-#include <krona/transport/scalar/convection/detail/face_flux.hpp>
+#include <krona/transport/scalar/convection/detail/integration.hpp>
 #include <krona/transport/scalar/convection/detail/stencil_data.hpp>
 
 namespace krona::transport::scalar::convection::detail {
@@ -14,7 +14,8 @@ namespace krona::transport::scalar::convection::detail {
 /// @tparam Flux Callable returning the signed mass rate integrated over a face.
 /// @tparam Reconstruction Policy returning a face increment relative to the upwind cell value.
 /// @tparam Flags Device view holding the batch's error flags.
-template<class Space, class Real, class Field, class Output, class Flux, class Reconstruction, class Flags>
+/// @tparam Rule Face integration policy selecting a single centroid evaluation or supplying quadrature points and weights.
+template<class Space, class Real, class Field, class Output, class Flux, class Reconstruction, class Flags, class Rule>
 struct ResidualRows {
     StencilData<Space> data;
     Field field;
@@ -24,6 +25,7 @@ struct ResidualRows {
     Flags flags;
     Real time;
     FaceRange faces; ///< Local face interval contributing to this row.
+    [[no_unique_address]] Rule quadrature;
 
     /// @brief Computes the terms seen by this owned cell.
     /// @param cell Local index of the cell.
@@ -37,16 +39,16 @@ struct ResidualRows {
                 continue;
 
             const auto c = context<Real>(data, face, time);
-            const Real m = mass_flux<Real>(flux, c, flags);
-            if (m == Real{0})
-                continue;
+            for_each_flux_point(quadrature, flux, c, flags, [&](const auto& sample, Real m, const auto& point) {
+                if (m == Real{0}) return;
 
-            // Both adjacent cells use the same donor and opposite outward rates.
-            const auto donor = m > Real{0} ? c.owner : c.neighbour;
-            const Real value = static_cast<Real>(field(static_cast<std::size_t>(donor))) +
-                interior_increment<Real>(reconstruction, c, m, flags);
-            const Real outward = c.owner == cell ? m : -m;
-            residual -= outward * value;
+                // Both adjacent cells use the same donor and opposite outward rates.
+                const auto donor = m > Real{0} ? sample.owner : sample.neighbour;
+                const Real value = static_cast<Real>(field(static_cast<std::size_t>(donor))) +
+                    interior_increment<Real>(reconstruction, sample, m, flags, point);
+                const Real outward = sample.owner == cell ? m : -m;
+                residual -= outward * value;
+            });
         }
 
         scalar::detail::add_checked(output, i, residual, flags);
@@ -63,8 +65,9 @@ struct ResidualRows {
 /// @tparam Reconstruction Policy returning a face increment relative to the upwind cell value.
 /// @tparam Inflow Callable supplying the scalar carried into the domain.
 /// @tparam Flags Device view holding the batch's error flags.
+/// @tparam Rule Face integration policy selecting a single centroid evaluation or supplying quadrature points and weights.
 template<class Space, class Real, class Field, class Output, class Condition, class Flux, class Reconstruction,
-         class Inflow, class Flags>
+         class Inflow, class Flags, class Rule>
 struct ResidualBoundary {
     boundary::GeometryView<Space> geometry;
     Field field;
@@ -75,21 +78,21 @@ struct ResidualBoundary {
     Inflow inflow;
     Flags flags;
     Real time;
+    [[no_unique_address]] Rule quadrature;
 
     /// @brief Updates the adjacent cell's entries.
     /// @param face Local index of a face on this patch.
     KOKKOS_INLINE_FUNCTION void operator()(LocalIndex face) const {
         const auto c = geometry.template context<Real>(face, time);
-        const Real m = mass_flux<Real>(flux, c, flags);
-        if (m == Real{0})
-            return;
+        for_each_flux_point(quadrature, flux, c, flags, [&](const auto& sample, Real m, const auto& point) {
+            if (m == Real{0}) return;
 
-        // Outflow uses the reconstructed cell-side trace. Inflow samples the boundary value.
-        const std::size_t i = static_cast<std::size_t>(c.owner);
-        const Real value = m > Real{0}
-            ? static_cast<Real>(field(i)) + boundary_increment<Real>(reconstruction, c, flags)
-            : inflow_value<Real>(inflow, c, condition, flags);
-        scalar::detail::atomic_add_checked(output, i, -m * value, flags);
+            const std::size_t i = static_cast<std::size_t>(sample.owner);
+            const Real value = m > Real{0}
+                ? static_cast<Real>(field(i)) + boundary_increment<Real>(reconstruction, sample, flags, point)
+                : inflow_value<Real>(inflow, sample, condition, flags);
+            scalar::detail::atomic_add_checked(output, i, -m * value, flags);
+        });
     }
 };
 

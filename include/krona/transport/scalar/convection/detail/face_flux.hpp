@@ -54,12 +54,18 @@ KOKKOS_INLINE_FUNCTION bool representable_flux(Real m, Flags flags) {
 /// @param c Face whose donor trace is needed.
 /// @param m Nonzero mass rate in the face's owner-outward direction.
 /// @param flags Batch to mark if the increment is nonfinite.
-template<class Real, class R, class Context, class Flags>
-KOKKOS_INLINE_FUNCTION Real interior_increment(const R& reconstruction, const Context& c, Real m, Flags flags) {
+template<class Real, class R, class Context, class Flags, class Point>
+KOKKOS_INLINE_FUNCTION Real interior_increment(const R& reconstruction, const Context& c, Real m, Flags flags,
+                                               const Point& point) {
     if constexpr (!reconstructed<R>) {
         return Real{0};
     } else {
-        const Real delta = static_cast<Real>(reconstruction.interior(c, m > Real{0}));
+        const Real delta = [&] {
+            if constexpr (std::is_same_v<Point, CentroidIntegration>)
+                return static_cast<Real>(reconstruction.interior(c, m > Real{0}));
+            else
+                return static_cast<Real>(reconstruction.template interior<Real>(point, m > Real{0}));
+        }();
         if (!Kokkos::isfinite(delta)) {
             flag(flags, BadReconstruction);
             return Real{0};
@@ -76,12 +82,18 @@ KOKKOS_INLINE_FUNCTION Real interior_increment(const R& reconstruction, const Co
 /// @param reconstruction Provider of the outflow trace increment.
 /// @param c Boundary face whose cell-side trace is needed.
 /// @param flags Batch to mark if the increment is nonfinite.
-template<class Real, class R, class Context, class Flags>
-KOKKOS_INLINE_FUNCTION Real boundary_increment(const R& reconstruction, const Context& c, Flags flags) {
+template<class Real, class R, class Context, class Flags, class Point>
+KOKKOS_INLINE_FUNCTION Real boundary_increment(const R& reconstruction, const Context& c, Flags flags,
+                                               const Point& point) {
     if constexpr (!reconstructed<R>) {
         return Real{0};
     } else {
-        const Real delta = static_cast<Real>(reconstruction.boundary(c));
+        const Real delta = [&] {
+            if constexpr (std::is_same_v<Point, CentroidIntegration>)
+                return static_cast<Real>(reconstruction.boundary(c));
+            else
+                return static_cast<Real>(reconstruction.template boundary<Real>(point));
+        }();
         if (!Kokkos::isfinite(delta)) {
             flag(flags, BadReconstruction);
             return Real{0};

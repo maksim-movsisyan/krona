@@ -35,6 +35,30 @@ struct FaceChecks {
     }
 };
 
+/// @brief Evaluates the face limiter at every quadrature point of each incident face.
+template<class Traces, class Rule>
+struct QuadratureFaceChecks {
+    Traces traces;
+    Rule quadrature;
+
+    template<class Point, class Visitor>
+    KOKKOS_INLINE_FUNCTION void visit_point(const FaceCheckPoint<Point>& check, const Visitor& visit) const {
+        const auto face = check.point.face;
+        const auto count = quadrature.point_count(face);
+        const FaceChecks checks{traces};
+        for (std::size_t slot = 0; slot < count; ++slot) {
+            const auto q = quadrature.point(face, slot);
+            checks.visit_point(FaceCheckPoint{FacePoint<>{face, q.offset, slot}, check.boundary, check.side}, visit);
+        }
+    }
+
+    template<class Exec, class Values>
+    void validate(const Values& values, std::size_t owned_end) const {
+        detail::require_accessible<Exec, Rule>();
+        FaceChecks{traces}.template validate<Exec>(values, owned_end);
+    }
+};
+
 /// @brief Checks one formula at arbitrary prepared cell-relative points.
 /// @tparam Formula Unlimited formula accepting the point descriptors returned by the cell stencil.
 template <class Formula>

@@ -12,7 +12,8 @@ inline constexpr double axial_advection_speed = 1.0;
 
 /// @brief Identifies the channel cases initialized from exact cell averages.
 KOKKOS_INLINE_FUNCTION bool is_axial_advection(Case problem) {
-    return problem == Case::smooth_advection || problem == Case::discontinuous_advection;
+    return problem == Case::smooth_advection || problem == Case::discontinuous_advection ||
+           problem == Case::transverse_advection;
 }
 
 /// @brief Prescribed velocity at a face centre and time. Customize the custom case here.
@@ -38,6 +39,10 @@ struct MassFlux {
         const auto u = velocity(problem, c.x, c.y, c.z, c.time);
         return density * c.area * (u.x*c.nx + u.y*c.ny + u.z*c.nz);
     }
+
+    /// @brief Uses the same law with sampled coordinates and the point area weight.
+    template<class Context>
+    KOKKOS_INLINE_FUNCTION Real at_point(const Context& c, std::size_t) const { return (*this)(c); }
 };
 
 /// @brief Binds the prescribed velocity to the mesh's boundary patches.

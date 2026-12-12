@@ -24,9 +24,14 @@ inline constexpr double pulse_width = 0.5;
     return problem == Case::diffusion || problem == Case::gaussian || is_axial_advection(problem);
 }
 
-/// @brief Finds the x bounds of each owned cell in the advection channel.
+/// @brief Cartesian intervals needed to integrate the axial and transverse profiles.
+struct AdvectionCellIntervals {
+    double left, right, lower, upper;
+};
+
+/// @brief Finds the x and y bounds of each owned cell in the advection channel.
 inline auto advection_cell_intervals(const mesh::host::MeshPart& host) {
-    std::vector<std::array<double, 2>> intervals(static_cast<std::size_t>(host.n_own));
+    std::vector<AdvectionCellIntervals> intervals(static_cast<std::size_t>(host.n_own));
     for (std::size_t cell = 0; cell < intervals.size(); ++cell) {
         mpi::require(host.cell_type[cell] == mesh::CellType::HEXA,
                      "Scalar transport: advection pulse cases require axis-aligned hexahedra");
@@ -55,13 +60,14 @@ inline auto advection_cell_intervals(const mesh::host::MeshPart& host) {
                 mpi::require(std::min(p[axis] - lo[axis], hi[axis] - p[axis]) <= tolerance[axis],
                              "Scalar transport: advection pulse cases require axis-aligned hexahedra");
         }
-        intervals[cell] = {lo[0], hi[0]};
+        intervals[cell] = {lo[0], hi[0], lo[1], hi[1]};
     }
     return intervals;
 }
 
 /// @brief Exact average of the moving pulse on an axis-aligned cell.
-inline double advection_cell_average(Case problem, double left, double right, double time) {
+inline double advection_cell_average(Case problem, AdvectionCellIntervals cell, double time) {
+    const double left = cell.left, right = cell.right;
     const double displacement = axial_advection_speed * time;
     if (problem == Case::discontinuous_advection) {
         // The rectangular pulse has unit height on its translated support.
@@ -78,7 +84,13 @@ inline double advection_cell_average(Case problem, double left, double right, do
     };
     const double a = (left - pulse_left - displacement) / pulse_width;
     const double b = (right - pulse_left - displacement) / pulse_width;
-    return pulse_width * (integral(b) - integral(a)) / (right - left);
+    const double axial = pulse_width * (integral(b) - integral(a)) / (right - left);
+    if (problem != Case::transverse_advection) return axial;
+
+    const double frequency = 8 * std::numbers::pi;
+    const double phase = frequency * (cell.lower + cell.upper) * 0.5;
+    const double half_span = frequency * (cell.upper - cell.lower) * 0.5;
+    return axial * (1 + 0.8 * std::cos(phase) * std::sin(half_span) / half_span);
 }
 
 /// @brief Exact centre-point value for the diffusion and Gaussian examples.
