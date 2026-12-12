@@ -1,18 +1,60 @@
+# All options are shown for reference. Scheme-specific options are commented out when inactive.
+
 [scalars.phi.physics]
 density = 1.0
-convection = false
+convection = false                                      # Disabled for the fluid at rest.
 diffusion = true
-diffusion_coefficient = 0.05
+diffusion_coefficient = 0.05                            # Used only when diffusion is enabled.
 
 [scalars.phi.time]
-scheme = "bdf2"
-dt = 0.01
+scheme = "bdf2"                                         # Also accepts "backward_euler" (default) and "steady".
+dt = 0.01                                               # For a steady problem, omit dt and steps.
 steps = 100
 
+[scalars.phi.numerics.convection]
+quadrature = "centroid"                                 # Also accepts "gauss" when convection is enabled.
+
+[scalars.phi.numerics.gradient]
+method = "least_squares_face"                           # Also accepts "green_gauss_cell", "green_gauss_face", and "none".
+                                                        # Linear, MUSCL, TVD, and corrected diffusion require a gradient method.
+interpolation = "arithmetic"                            # Green-Gauss also accepts "auxiliary_weights".
+pivot_tolerance = 1e-12                                 # Least-squares relative pivot threshold in (0, 1).
+
+[scalars.phi.numerics.reconstruction]
+method = "upwind"                                       # Also accepts "linear", "muscl_kappa", "tvd", and "quadratic".
+                                                        # High-order reconstruction requires enabled convection.
+cell_limiter = "none"                                   # High-order schemes also accept "barth_jespersen" and "venkatakrishnan".
+                                                        # kappa = 0.3333333333333333 # For "muscl_kappa" only, in [-1, 1].
+                                                        # skew_correction = true # For "muscl_kappa" and "tvd" only.
+                                                        # tvd_limiter = "van_leer" # For "tvd" only.
+                                                        # TVD also accepts "minmod", "superbee", "monotonized_central", "van_albada", and "koren".
+                                                        # regularization = 0.0 # For "venkatakrishnan" only, nonnegative and in scalar units.
+
+[scalars.phi.numerics.diffusion]
+nonorthogonal_correction = false                        # Requires diffusion and a gradient method when enabled.
+require_orthogonal = true                               # Defaults to true for uncorrected diffusion and false for corrected diffusion.
+orthogonality_tolerance = 1e-06                         # In [0, 1). Used when require_orthogonal is true.
+
 [scalars.phi.linear_solver]
-method = "CG"
-preconditioner = "RELAXATION"
+method = "CG"                                           # CG suits this symmetric positive definite diffusion system.
+                                                        # Solver and preconditioner names depend on the backend. See docs/LINALG.md.
+preconditioner = "RELAXATION"                           # Use "NONE" to disable preconditioning.
+                                                        # The default relative tolerance is max(1e-8, 20 * eps), where eps is
+                                                        # the larger of the SolverReal and StorageReal machine epsilons.
+                                                        # relative_tolerance = 1e-8 # FP64 default.
+absolute_tolerance = 0.0
+maximum_iterations = 500
+restart_length = 50                                     # Used by restarted Krylov methods such as GMRES.
+verify_residual = false                                 # Set true to recompute the final linear residual.
+
+[scalars.phi.outer_iteration]
+iterations = 1                                          # Default is one outer update per step.
+relaxation = 1.0                                        # Fraction of each proposed update, in (0, 1].
+
+[scalars.phi.source]
+type = "constant"                                       # The only supported TOML source type.
+value = 0.0                                             # Analytic cases require a zero source.
 
 [scalars.phi.output]
-directory = "out/diffusion/vtk"
-every = 10
+directory = "out/diffusion/vtk"                         # Relative to the working directory.
+every = 10                                              # Use 0 (default) to write only the final solution.

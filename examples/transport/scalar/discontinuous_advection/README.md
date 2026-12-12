@@ -2,26 +2,28 @@
 
 A rectangular pulse moves to the right with velocity $(1,0,0)$. At time $t$ the exact solution is
 one between $x=0.25+t$ and $x=0.75+t$, and zero outside that interval. The exact average in a cell
-is the fraction of its extent in $x$ covered by the pulse. Both fronts stay inside the channel
-through the final time $t=0.125$.
+is the fraction of its extent in $x$ covered by the pulse. The leading front exits the channel
+at $t=0.25$. The supplied run ends at $t=0.5$, when the trailing front is at $x=0.75$.
 
 ## Run
 
-From `examples/transport/scalar`, reuse the mesh and boundary conditions from
-[smooth advection](../smooth_advection/README.md). Generate and partition the mesh as shown there
-if needed. Use the same MPI size here as when partitioning the mesh.
+From `examples/transport/scalar`, generate the supplied [mesh](mesh.toml) and use
+the same MPI size for partitioning and solving.
 
 ```sh
-mpirun -np 2 krona_scalar_transport smooth_advection/mesh.h5 \
-    discontinuous_advection/transport.toml smooth_advection/bc.toml \
-    --case discontinuous_advection --vtu=out/discontinuous_advection/quadratic -v
+krona_mesh_generator discontinuous_advection/mesh.toml discontinuous_advection/mesh.cgns
+mpirun -np 2 krona_mesh_partitioner discontinuous_advection/mesh.cgns discontinuous_advection/mesh.h5
+mpirun -np 2 krona_scalar_transport discontinuous_advection/mesh.h5 \
+    discontinuous_advection/transport.toml discontinuous_advection/bc.toml \
+    --case discontinuous_advection --vtu=out/discontinuous_advection/quadratic_limited -v
 ```
 
-Run again with `cell_limiter = "barth_jespersen"` under `scalars.phi.numerics.reconstruction`
-and use `--vtu=out/discontinuous_advection/quadratic_limited` to keep both results. For an upwind
-reference, set `method = "upwind"` and `cell_limiter = "none"` in the same section. Keep the
-partition, timestep and number of steps the same for all three runs. The example uses backward
-Euler with an advective Courant number of 0.03 on the supplied mesh.
+The supplied [transport configuration](transport.toml) uses Barth–Jespersen limiting.
+To run without the limiter, set `cell_limiter = "none"` and use
+`--vtu=out/discontinuous_advection/quadratic_unlimited`. For an upwind reference, also set
+`method = "upwind"` and use a separate output directory. Keep the partition, timestep and
+number of steps the same for the comparison. Backward Euler gives an advective Courant
+number of 0.03 on the supplied mesh.
 
 ## Read the results
 
