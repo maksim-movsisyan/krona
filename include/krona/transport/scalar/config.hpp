@@ -22,6 +22,9 @@ enum class CellLimiter { None, BarthJespersen, Venkatakrishnan };
 /// @brief Selects steady assembly or the implicit derivative for a transient run.
 enum class TimeScheme { Steady, BackwardEuler, Bdf2 };
 
+/// @brief Selects the integration rule for scalar convective fluxes.
+enum class FaceQuadrature { Centroid, Gauss };
+
 /// @brief Options for reconstructing face values from the cell field.
 struct ReconstructionOptions {
     ReconstructionMethod method = ReconstructionMethod::Upwind; ///< Reconstruction used for convection.
@@ -66,6 +69,7 @@ struct Configuration {
     bool gradient_enabled = true;                       ///< A gradient method is available when an operator needs it.
     numerics::gradient::Options gradient;               ///< Scheme and geometry options for cell gradients.
     ReconstructionOptions reconstruction;               ///< Convection face reconstruction and limiters.
+    FaceQuadrature convection_quadrature = FaceQuadrature::Centroid;
     bool nonorthogonal_correction = false;              ///< Add the explicit correction for nonorthogonal diffusion geometry.
     bool require_orthogonal = true;                     ///< Require sufficiently orthogonal diffusion geometry during setup.
     double orthogonality_tolerance = 1.e-6;             ///< Allowed nonorthogonality when require_orthogonal is set.

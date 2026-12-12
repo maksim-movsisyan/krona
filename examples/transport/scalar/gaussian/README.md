@@ -63,7 +63,7 @@ Gaussian satisfies the side-wall conditions. At the end faces the
 Gaussian value or gradient is only approximately zero. The supplied
 domain and run time keep those tails negligible for this comparison.
 
-The configuration uses $\rho=1$, $\Gamma=0.002$, and 50 steps of
+The [transport configuration](transport.toml) uses $\rho=1$, $\Gamma=0.002$, and 50 steps of
 $\Delta t=0.01$. At $t=0.5$ the reference centre is $1.65$ and its standard
 deviation is about $0.128$. The numerical run uses BDF2 after one
 Backward Euler startup step and TVD reconstruction with Van Leer limiting.
@@ -81,9 +81,8 @@ mpirun -np 2 krona_scalar_transport gaussian/mesh.h5 gaussian/transport.toml gau
 ```
 
 [mesh.toml](mesh.toml) defines a uniform $200\times4\times4$ hexahedral mesh.
-The first command regenerates the included `mesh.cgns`. Use the same MPI
-size for partitioning and solving. The solver writes a snapshot every 10
-accepted steps. Open `gaussian/vtk/step_50/scalar.pvtu` for
+Use the same MPI size for partitioning and solving. The solver writes a snapshot
+every 10 accepted steps. Open `out/gaussian/vtk/step_50/scalar.pvtu` for
 `phi`, the analytical reference at each cell centroid `phi_exact`, and
 the signed difference `phi_error = phi - phi_exact`. The solver also
 prints the volume-weighted RMS and maximum absolute errors. The

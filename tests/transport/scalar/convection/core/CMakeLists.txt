@@ -4,7 +4,7 @@ target_link_libraries(krona_test_convection_core PRIVATE krona_test_support kron
 if(NOT MPIEXEC_EXECUTABLE)
     message(FATAL_ERROR "Convection core tests require an MPI launcher")
 endif()
-foreach(case IN ITEMS upwind linear tvd muscl float_storage duplicate empty_rank empty minimal patch_values unlabelled unused_inputs split_ranges)
+foreach(case IN ITEMS upwind linear tvd muscl float_storage duplicate empty_rank empty minimal patch_values unlabelled unused_inputs split_ranges quadrature)
     add_test(NAME "transport.scalar.convection.core.${case}" COMMAND "${MPIEXEC_EXECUTABLE}" "${MPIEXEC_NUMPROC_FLAG}" 1 ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:krona_test_convection_core>" ${MPIEXEC_POSTFLAGS} "${case}")
     set_tests_properties("transport.scalar.convection.core.${case}" PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 endforeach()

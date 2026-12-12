@@ -52,6 +52,9 @@ struct FixedValueInflow {
 /// @brief Uses the upwind cell value directly, with no high-order increment.
 struct NoReconstruction {};
 
+/// @brief Selects the original single evaluation at the face centroid.
+struct CentroidIntegration {};
+
 /// @brief Describes a face between two local cells, including a possible MPI ghost.
 /// @tparam Real Floating-point type of the geometry and evaluation time.
 template<class Real>
@@ -59,9 +62,9 @@ struct InteriorFaceContext {
     LocalIndex face = 0;         ///< Local face index.
     LocalIndex owner = 0;        ///< Owned cell from which the face normal points out.
     LocalIndex neighbour = 0;    ///< Cell on the other side, possibly an MPI ghost.
-    Real x = 0, y = 0, z = 0;    ///< Coordinates of the face centroid.
+    Real x = 0, y = 0, z = 0;    ///< Coordinates of the face evaluation point.
     Real nx = 0, ny = 0, nz = 0; ///< Unit normal pointing from owner to neighbour.
-    Real area = 0;               ///< Face area, available to the mass flux provider.
+    Real area = 0;               ///< Face area at the centroid or area weight at a quadrature point.
     Real time = 0;               ///< Time at which the face data are evaluated.
 };
 

@@ -39,27 +39,27 @@ $$
 The shape stays fixed and the amplitude decays exponentially. With $L=1$,
 this is the `diffusion` branch in
 [analytic_solution.hpp](../../../../apps/scalar_transport/analytic_solution.hpp).
-The supplied configuration uses $\rho=1$, $\Gamma=0.05$, and 30 steps of
-$\Delta t=0.01$, so the comparison is at $t=0.3$. BDF2 starts with one
+The supplied [transport configuration](transport.toml) uses $\rho=1$, $\Gamma=0.05$,
+and 100 steps of $\Delta t=0.01$, so the comparison is at $t=1$. BDF2 starts with one
 Backward Euler step.
 
 ## Generate, partition, and run
 
 Use the KRONA mesh generator, mesh partitioner, and scalar transport
-executables on your `PATH`. Run from `examples/transport/scalar` so the
+executables on your `PATH`. Run from the repository root so the
 relative CSV path in [bc.toml](bc.toml) resolves on rank zero.
 
 ```sh
-krona_mesh_generator diffusion/mesh.toml diffusion/mesh.cgns
-mpirun -np 2 krona_mesh_partitioner diffusion/mesh.cgns diffusion/mesh.h5
-mpirun -np 2 krona_scalar_transport diffusion/mesh.h5 diffusion/transport.toml diffusion/bc.toml \
+example_dir=examples/transport/scalar/diffusion
+krona_mesh_generator "$example_dir/mesh.toml" "$example_dir/mesh.cgns"
+mpirun -np 2 krona_mesh_partitioner "$example_dir/mesh.cgns" "$example_dir/mesh.h5"
+mpirun -np 2 krona_scalar_transport "$example_dir/mesh.h5" "$example_dir/transport.toml" "$example_dir/bc.toml" \
     --case diffusion -v
 ```
 
 [mesh.toml](mesh.toml) defines a uniform $40\times4\times4$ hexahedral mesh.
-The first command regenerates the included `mesh.cgns`. Use the same MPI
-size for partitioning and solving. The solver writes a snapshot every 10
-accepted steps. Open `diffusion/vtk/step_30/scalar.pvtu` for
+Use the same MPI size for partitioning and solving. The solver writes a snapshot
+every 10 accepted steps. Open `out/diffusion/vtk/step_100/scalar.pvtu` for
 `phi`, the analytical value at each cell centroid `phi_exact`, and the
 signed difference `phi_error = phi - phi_exact`. The solver also prints
 the volume-weighted RMS and maximum absolute errors. The

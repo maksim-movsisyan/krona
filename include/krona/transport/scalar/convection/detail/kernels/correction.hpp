@@ -1,7 +1,7 @@
 #pragma once
 
 #include <krona/boundary/geometry_view.hpp>
-#include <krona/transport/scalar/convection/detail/face_flux.hpp>
+#include <krona/transport/scalar/convection/detail/integration.hpp>
 #include <krona/transport/scalar/convection/detail/stencil_data.hpp>
 
 namespace krona::transport::scalar::convection::detail {
@@ -13,7 +13,8 @@ namespace krona::transport::scalar::convection::detail {
 /// @tparam Flux Callable returning the signed mass rate integrated over a face.
 /// @tparam Reconstruction Policy returning a face increment relative to the upwind cell value.
 /// @tparam Flags Device view holding the batch's error flags.
-template<class Space, class Real, class Output, class Flux, class Reconstruction, class Flags>
+/// @tparam Rule Face integration policy selecting a single centroid evaluation or supplying quadrature points and weights.
+template<class Space, class Real, class Output, class Flux, class Reconstruction, class Flags, class Rule>
 struct CorrectionRows {
     StencilData<Space> data;
     Output output;
@@ -22,6 +23,7 @@ struct CorrectionRows {
     Flags flags;
     Real time;
     FaceRange faces; ///< Local face interval contributing to this row.
+    [[no_unique_address]] Rule quadrature;
 
     /// @brief Computes the terms seen by this owned cell.
     /// @param cell Local index of the cell.
@@ -35,13 +37,11 @@ struct CorrectionRows {
                 continue;
 
             const auto c = context<Real>(data, face, time);
-            const Real m = mass_flux<Real>(flux, c, flags);
-            if (m == Real{0})
-                continue;
-
-            // Add only the change from the donor cell value to its reconstructed trace.
-            const Real outward = c.owner == cell ? m : -m;
-            rhs -= outward * interior_increment<Real>(reconstruction, c, m, flags);
+            for_each_flux_point(quadrature, flux, c, flags, [&](const auto& sample, Real m, const auto& point) {
+                if (m == Real{0}) return;
+                const Real outward = sample.owner == cell ? m : -m;
+                rhs -= outward * interior_increment<Real>(reconstruction, sample, m, flags, point);
+            });
         }
 
         scalar::detail::add_checked(output, i, rhs, flags);
@@ -55,7 +55,8 @@ struct CorrectionRows {
 /// @tparam Flux Callable returning the signed mass rate integrated over a face.
 /// @tparam Reconstruction Policy returning a face increment relative to the upwind cell value.
 /// @tparam Flags Device view holding the batch's error flags.
-template<class Space, class Real, class Output, class Flux, class Reconstruction, class Flags>
+/// @tparam Rule Face integration policy selecting a single centroid evaluation or supplying quadrature points and weights.
+template<class Space, class Real, class Output, class Flux, class Reconstruction, class Flags, class Rule>
 struct CorrectionBoundary {
     boundary::GeometryView<Space> geometry;
     Output output;
@@ -63,16 +64,18 @@ struct CorrectionBoundary {
     Reconstruction reconstruction;
     Flags flags;
     Real time;
+    [[no_unique_address]] Rule quadrature;
 
     /// @brief Updates the adjacent cell's entries.
     /// @param face Local index of a face on this patch.
     KOKKOS_INLINE_FUNCTION void operator()(LocalIndex face) const {
         const auto c = geometry.template context<Real>(face, time);
-        const Real m = mass_flux<Real>(flux, c, flags);
-        // Prescribed inflow is already part of the base RHS.
-        if (m > Real{0})
-            scalar::detail::atomic_add_checked(output, static_cast<std::size_t>(c.owner),
-                -m * boundary_increment<Real>(reconstruction, c, flags), flags);
+        for_each_flux_point(quadrature, flux, c, flags, [&](const auto& sample, Real m, const auto& point) {
+            // Prescribed inflow is already part of the base RHS.
+            if (m > Real{0})
+                scalar::detail::atomic_add_checked(output, static_cast<std::size_t>(sample.owner),
+                    -m * boundary_increment<Real>(reconstruction, sample, flags, point), flags);
+        });
     }
 };
 

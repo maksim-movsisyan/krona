@@ -16,7 +16,7 @@ struct StencilData {
     Index owner, neighbour; ///< Cells on either side of an inner face.
     Index faces;            ///< Face IDs in the flattened cell-to-face lists.
     Offset offsets;         ///< Start of each owned cell's face list, plus the final end offset.
-    Metric x, y, z;          ///< Face centre coordinates.
+    Metric x, y, z;         ///< Face centre coordinates.
     Metric nx, ny, nz;      ///< Unit normals pointing out of the face owners.
     Metric area;            ///< Area of each face.
 };

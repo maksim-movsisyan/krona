@@ -1,0 +1,58 @@
+# All arguments are explicitly listed here for demonstration purposes, even though most are optional and unused.
+
+[scalars.phi.physics]
+density = 1.0
+convection = true
+diffusion = false                                       # This case uses pure advection.
+diffusion_coefficient = 0.01                            # Used only when diffusion is enabled.
+
+[scalars.phi.time]
+scheme = "bdf2"                                         # Alternatives are "backward_euler" (default) and "steady".
+dt = 0.00125                                            # For a steady problem, omit dt and steps.
+steps = 100
+
+[scalars.phi.numerics.convection]
+quadrature = "gauss"                                    # Use "centroid" (default) for single-point integration.
+
+[scalars.phi.numerics.gradient]
+method = "none"                                         # Use "least_squares_face" (default), "green_gauss_cell", or "green_gauss_face"
+                                                        # for linear, MUSCL, TVD, or corrected diffusion. Quadratic fits its own derivatives.
+interpolation = "arithmetic"                            # Green-Gauss also accepts "auxiliary_weights".
+pivot_tolerance = 1e-12                                 # Least-squares relative pivot threshold in (0, 1).
+
+[scalars.phi.numerics.reconstruction]
+method = "quadratic"                                    # Alternatives are "upwind" (default), "linear", "muscl_kappa", and "tvd".
+cell_limiter = "none"                                   # Also accepts "barth_jespersen" and "venkatakrishnan" for high-order schemes.
+                                                        # kappa = 0.3333333333333333 # For "muscl_kappa" only, in [-1, 1].
+                                                        # skew_correction = true # For "muscl_kappa" and "tvd" only.
+                                                        # tvd_limiter = "van_leer" # For "tvd" only.
+                                                        # TVD also accepts "minmod", "superbee", "monotonized_central", "van_albada", and "koren".
+                                                        # regularization = 0.0 # For "venkatakrishnan" only, nonnegative and in scalar units.
+
+[scalars.phi.numerics.diffusion]
+nonorthogonal_correction = false                        # Requires diffusion and a gradient method when enabled.
+require_orthogonal = true                               # Default is true for uncorrected diffusion and false for corrected diffusion.
+orthogonality_tolerance = 1e-6                          # In [0, 1). Used when require_orthogonal is true.
+
+[scalars.phi.linear_solver]
+method = "GMRES"                                        # Suitable for the nonsymmetric advection matrix. 
+                                                        # Available solver and preconditioner names depend on the backend. See docs/LINALG.md.
+preconditioner = "RELAXATION"                           # Use "NONE" to disable preconditioning.
+absolute_tolerance = 0.0                                # Omit to use max(1e-8, 20 * eps), where eps is the larger of the
+                                                        # SolverReal and StorageReal machine epsilons.
+                                                        # relative_tolerance = 1e-8 # FP64 default.
+maximum_iterations = 500
+restart_length = 50                                     # Used by restarted Krylov methods such as GMRES.
+verify_residual = false                                 # Set true to recompute the final linear residual.
+
+[scalars.phi.outer_iteration]
+iterations = 3                                          # Default is one outer update per step.
+relaxation = 1.0                                        # Fraction of each proposed update, in (0, 1].
+
+[scalars.phi.source]
+type = "constant"                                       # The only supported TOML source type.
+value = 0.0                                             # The analytic advection case requires a zero source.
+
+[scalars.phi.output]
+directory = "out/transverse_advection/gauss"
+every = 10                                              # Use 0 (default) to write only the final solution.

@@ -33,7 +33,7 @@ The [diffusion](../examples/transport/scalar/diffusion/README.md) and [Gaussian 
 | Option | Effect |
 | --- | --- |
 | `--field <name>` | Selects a scalar from both TOML files. Default `phi`. |
-| `--case <name>` | Selects the C++ setup for `custom`, `diffusion`, `gaussian`, `smooth_advection`, or `discontinuous_advection`. Default `custom`. |
+| `--case <name>` | Selects the C++ setup for `custom`, `diffusion`, `gaussian`, `smooth_advection`, `discontinuous_advection`, or `transverse_advection`. Default `custom`. |
 | `--vtu <dir>` | Overrides the output directory from TOML. |
 | `-v`, `--verbose` | Prints rank-zero run summaries. |
 | `-vv` | Also prints linear iteration counts and accepted steps. |
@@ -98,6 +98,7 @@ every = 10
 | `numerics.gradient` | `method` | `least_squares_face` (default), `green_gauss_cell`, `green_gauss_face`, or `none`. |
 | `numerics.gradient` | `interpolation` | `arithmetic` (default) or `auxiliary_weights` for Green–Gauss interior-face values. |
 | `numerics.gradient` | `pivot_tolerance` | `1e-12`. Least-squares stencil tolerance in `(0, 1)`. |
+| `numerics.convection` | `quadrature` | `centroid` (default) or `gauss`. Applies to convective fluxes on inner and physical faces. |
 | `numerics.reconstruction` | `method` | `upwind` (default), `linear` (second-order upwind), `muscl_kappa`, `tvd`, or `quadratic`. |
 | `numerics.reconstruction` | `kappa` | `1/3` by default. A number in `[-1, 1]` for `muscl_kappa`. |
 | `numerics.reconstruction` | `tvd_limiter` | `van_leer` (default), `minmod`, `superbee`, `monotonized_central`, `van_albada`, or `koren`. Applies to `tvd`. |
@@ -110,6 +111,8 @@ every = 10
 Linear, MUSCL, TVD and corrected diffusion require a gradient method other than `none`. The default least-squares method needs a nondegenerate 3D stencil. MUSCL and TVD use a one-sided linear trace at outflow with the selected cell factor. Quadratic fits its own derivatives from cell averages and uses the fitted polynomial at outflow.
 
 The [smooth advection](../examples/transport/scalar/smooth_advection/README.md) example measures convergence with quadratic reconstruction. The [discontinuous advection](../examples/transport/scalar/discontinuous_advection/README.md) example measures overshoot and front spreading with and without a limiter. For direct C++ assembly, see the [convection reconstruction example](TRANSPORT-SCALAR-CONVECTION.md#8-reconstruction) and [prepared QUICK weights](NUMERICS-RECONSTRUCTION.md#5-prepare-quick-weights).
+
+The [transverse advection](../examples/transport/scalar/transverse_advection/README.md) example compares the two face integration rules. With `gauss`, the solver prepares the points once and evaluates the velocity and donor trace at each sample. The cell limiter checks the same points. The compact matrix still uses cell-centred donors, with the higher-order increment in the RHS.
 
 ### Linear solver and outer iterations
 
@@ -159,7 +162,7 @@ A `FIXED_VALUE` can also use a number. A CSV path is resolved against rank zero'
 With `--case custom`, edit these headers in `apps/scalar_transport` and rebuild:
 
 - In `initial_field.hpp`, return `phi(x, y, z, 0)` from the `Case::custom` branch of `initial_field()`. The app calls it at owned cell centroids. In steady mode, it provides the first iterate.
-- In `velocity.hpp`, return the prescribed velocity from `velocity()` at the face centroid and supplied time. `MassFlux` computes `m = rho * area * dot(u, n)` using the local owner-outward normal. When a flow solver supplies mass fluxes directly, convection can consume a `FaceMassFlux{view}` indexed by local face ID. Fluxes on MPI interface copies must agree after accounting for their respective normal directions.
+- In `velocity.hpp`, return the prescribed velocity from `velocity()` at the face centroid or quadrature point and supplied time. `MassFlux` computes `m = rho * area * dot(u, n)` using the local owner-outward normal and the area weight. When a flow solver supplies mass fluxes directly, convection can consume a `FaceMassFlux{view}` indexed by local face ID. Fluxes on MPI interface copies must agree after accounting for their respective normal directions.
 - In `analytic_solution.hpp`, enable the custom case in `has_analytic_solution()` and add its formula to `analytic_solution()` if an analytical solution is available. The formula must match the chosen velocity, source, initial data, and BCs.
 
 For example, replace the custom branch in `initial_field()` with a Gaussian centred at `x = 0.5` with standard deviation `0.1`.
@@ -171,7 +174,7 @@ if (problem == Case::custom) {
 }
 ```
 
-The custom case starts with zero scalar and zero velocity by default. The `diffusion`, `gaussian`, `smooth_advection` and `discontinuous_advection` cases provide complete C++ setups for the bundled source-free transient examples. Both advection pulse cases initialize and compare exact cell averages on axis-aligned hexahedra.
+The custom case starts with zero scalar and zero velocity by default. The analytic cases provide complete C++ setups for the bundled source-free transient examples. The smooth, discontinuous and transverse advection cases initialize and compare exact cell averages on axis-aligned hexahedra.
 
 ### Volume source
 

@@ -1,4 +1,5 @@
 #include <krona/transport/face_range.hpp>
+#include <krona/numerics/face_quadrature/rule.hpp>
 #include <krona/numerics/reconstruction/reconstruction.hpp>
 #include "common/reconstruction.hpp"
 #include <common/test_support.hpp>
@@ -129,6 +130,99 @@ struct MakeTvd {
 struct MakeMuscl {
     auto operator()(auto slopes) const { return rec::MusclKappa{slopes}; }
 };
+
+struct TwoFacePoints {
+    mesh::device::MeshView<Space> mesh;
+
+    KOKKOS_INLINE_FUNCTION std::size_t size() const { return static_cast<std::size_t>(mesh.sizes.n_faces); }
+    KOKKOS_INLINE_FUNCTION std::size_t point_count(std::size_t) const { return 2; }
+
+    KOKKOS_INLINE_FUNCTION numerics::face_quadrature::Point point(std::size_t face, std::size_t slot) const {
+        return {{0, slot == 0 ? GeometryReal{-0.25} : GeometryReal{0.25}, 0},
+                {mesh.geometry.face_normal_x(face), 0, 0}, GeometryReal{0.5}};
+    }
+};
+
+struct TransverseMassFlux {
+    template<class Context>
+    KOKKOS_INLINE_FUNCTION Real operator()(const Context& c) const { return Real{2} * c.y * c.nx * c.area; }
+
+    template<class Context>
+    KOKKOS_INLINE_FUNCTION Real at_point(const Context& c, std::size_t) const { return (*this)(c); }
+};
+
+struct TransverseInflow {
+    template<class Context, class Condition>
+    KOKKOS_INLINE_FUNCTION Real operator()(const Context& c, const Condition&) const { return Real{2} + c.y; }
+};
+
+/// @brief Tests opposite donors on one face and limits a profile missed by a centroid-only check.
+void quadrature(const Exec& exec) {
+    const auto comm = mpi::CommView::world();
+    const auto f = bar(comm);
+    const Attached a(f, exec);
+    const auto m = a.mesh.view();
+    const auto connectivity = a.connectivity.view();
+    const boundary::BoundaryLayout<Exec> layout(f.host, m, exec);
+    Boundary boundary(layout);
+    boundary.set(0, Profile{AffineValue{}});
+    boundary.set(1, Profile{AffineValue{}});
+    boundary.finalize();
+
+    constexpr auto loc = fields::FieldLocation::Custom;
+    const auto cells = static_cast<std::size_t>(m.sizes.n_cells);
+    fields::FieldStorage<double, 1, Exec> field("state", layout.required_field_size(), loc, exec);
+    fields::FieldStorage<double, 3, Exec> gradient("gradient", cells, loc, exec);
+    fields::FieldStorage<double, 1, Exec> factors("factors", cells, loc, exec);
+    field.fill_async(exec, 2.0);
+    gradient.fill_async(exec, 0.0);
+    Kokkos::deep_copy(exec, gradient.view().component(1), 1.0);
+    const auto values = fields::pack(field.view().as_const());
+    const auto phi = field.view().component(0);
+    const auto traces = test::mesh_traces(rec::StencilData<Space, Real>{m}, rec::Linear{rec::gradient_pack(gradient.view())});
+    const auto reconstruction = cv::make_reconstruction(traces, values);
+    const TwoFacePoints rule{m};
+    const cv::ConvectionOperator<Exec, Real, TwoFacePoints> op(cv::ConvectionPlan<Exec>{m, connectivity, comm, exec}, rule);
+    NativeSystem<double> system(f, exec);
+    const auto target = system.view();
+    ts::AssemblyStatus<Exec> status(exec);
+    status.begin_async();
+    op.add_system_async(target, boundary, status, TransverseMassFlux{}, cv::NoReconstruction{}, TransverseInflow{});
+    (void)status.check();
+    const auto matrix = host_snapshot(exec, target.values);
+    const auto inflow = host_snapshot(exec, target.rhs);
+    for (std::size_t row = 0; row < cells; ++row)
+        for (std::size_t entry = system.offsets[row]; entry < system.offsets[row + 1]; ++entry)
+            test::near(matrix(entry), system.columns[entry] == static_cast<LocalIndex>(row) ? 0.5 : -0.25,
+                       1e-12, "both upwind donors enter the matrix");
+    test::near(inflow(0), 0.5625, 1e-12, "left inflow at the positive transverse point");
+    test::near(inflow(cells - 1), 0.4375, 1e-12, "right inflow at the negative transverse point");
+    status.begin_async();
+    op.add_correction_async(target.rhs, boundary, status, TransverseMassFlux{}, reconstruction);
+    (void)status.check();
+    const auto rhs = host_snapshot(exec, target.rhs);
+    test::near(rhs(0), 0.5, 1e-12, "left corrected RHS");
+    test::near(rhs(cells - 1), 0.5, 1e-12, "right corrected RHS");
+
+    Kokkos::View<double*, Space> residual("residual", cells);
+    status.begin_async();
+    op.add_residual_async(phi, residual, boundary, status, TransverseMassFlux{}, reconstruction, TransverseInflow{});
+    (void)status.check();
+    const auto r = host_snapshot(exec, residual);
+    for (std::size_t row = 0; row < cells; ++row)
+        test::near(r(row), 0.0, 1e-12, "equal integrated flux at both ends of the cell");
+
+    const rec::MeshCellStencil<Space> stencil(m, connectivity);
+    const auto limiter = fields::pack(factors.view());
+    rec::compute_limiters_async<Real>(exec, values, stencil, rec::FaceChecks{traces}, limiter);
+    const auto centroid_factors = host_snapshot(exec, factors.view().component(0));
+    rec::compute_limiters_async<Real>(exec, values, stencil, rec::QuadratureFaceChecks{traces, rule}, limiter);
+    const auto point_factors = host_snapshot(exec, factors.view().component(0));
+    for (std::size_t row = 0; row < cells; ++row) {
+        test::near(centroid_factors(row), 1.0, 0.0, "centroid sees no transverse increment");
+        test::near(point_factors(row), 0.0, 0.0, "quadrature point bounds limit the slope");
+    }
+}
 
 /// @brief Checks native convection assembly, direct residuals, frozen corrections and additive diffusion.
 template<class Storage, bool HighOrder, class Scheme = MakeLinear>
@@ -479,6 +573,6 @@ void invalid_range(const Exec& exec) { reject(exec, "invalid_range"); }
 
 /// @brief Runs native convection cases or an individually selected expected failure.
 int main(int argc,char**argv){
-    const std::array cases{test::Case{"upwind",upwind},test::Case{"linear",linear},test::Case{"tvd",tvd},test::Case{"muscl",muscl},test::Case{"float_storage",float_storage},test::Case{"duplicate",duplicate},test::Case{"empty_rank",empty_rank},test::Case{"empty",empty},test::Case{"minimal",minimal},test::Case{"patch_values",patch_values},test::Case{"unlabelled",unlabelled},test::Case{"unused_inputs",unused_inputs},test::Case{"split_ranges",split_ranges},test::Case{"missing_inflow",missing_inflow},test::Case{"bad_profile",bad_profile},test::Case{"null_comm",null_comm},test::Case{"missing_faces",missing_faces},test::Case{"invalid_range",invalid_range}};
+    const std::array cases{test::Case{"upwind",upwind},test::Case{"quadrature",quadrature},test::Case{"linear",linear},test::Case{"tvd",tvd},test::Case{"muscl",muscl},test::Case{"float_storage",float_storage},test::Case{"duplicate",duplicate},test::Case{"empty_rank",empty_rank},test::Case{"empty",empty},test::Case{"minimal",minimal},test::Case{"patch_values",patch_values},test::Case{"unlabelled",unlabelled},test::Case{"unused_inputs",unused_inputs},test::Case{"split_ranges",split_ranges},test::Case{"missing_inflow",missing_inflow},test::Case{"bad_profile",bad_profile},test::Case{"null_comm",null_comm},test::Case{"missing_faces",missing_faces},test::Case{"invalid_range",invalid_range}};
     return test::run(argc,argv,"convection.core",cases);
 }

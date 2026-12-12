@@ -32,6 +32,12 @@ The matrix is always donor-cell upwind. A reconstructed donor value is `phi_dono
 
 For a rate per unit volume, divide the integrated residual by $V_K$. The default inflow policy samples `FixedValue`, and outflow uses the interior trace. The matrix holds the supplied mass flux fixed, including when the flux provider reads the unknown.
 
+For multiple samples per face, pass a prepared face rule as the third template argument and the second constructor argument of `ConvectionOperator`. Each signed sample rate chooses its own donor. The operator integrates the donor-cell matrix, the explicit increments and the inflow values over the same points. `CentroidIntegration` is the default and selects one centroid evaluation at compile time.
+
+A flux provider can implement `at_point(context, slot)` for inner and boundary faces. The context supplies the point coordinates, owner normal and quadrature weight as `area`. Return the signed mass rate including this weight, just as `operator()(context)` includes the full area at the centroid. A provider with only `operator()` is treated as a face-integrated rate with uniform density of mass flux over the face. Each sample receives its share in proportion to area.
+
+The built-in `make_reconstruction` adapter accepts the point offset and slot. A custom reconstruction used with a prepared rule supplies `interior<Real>(FacePoint<>, from_owner)` and `boundary<Real>(FacePoint<>)`. Use `QuadratureFaceChecks{traces, rule}` for cell limiting with the same set of sample points.
+
 ## 2. Objects and dependencies
 
 | Object | Responsibility |

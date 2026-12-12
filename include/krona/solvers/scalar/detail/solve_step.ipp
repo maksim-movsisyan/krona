@@ -33,9 +33,10 @@ void Solver<Exec, Real, Storage, Layout>::assemble(const Boundary& boundary, con
     add_time(target);
 
     // The implicit convection block uses upwind. Higher-order corrections enter the RHS below.
-    if (convection_)
-        convection_->add_system_async(target, boundary, status_, flux, cv::NoReconstruction{},
-                                      cv::FixedValueInflow{}, time);
+    with_convection([&](const auto& convection) {
+        convection.add_system_async(target, boundary, status_, flux, cv::NoReconstruction{},
+                                    cv::FixedValueInflow{}, time);
+    });
     if (diffusion_)
         diffusion_->add_system_async(target, boundary, status_, law, time);
     sources_.add_async(target.rhs, status_, source);
@@ -65,7 +66,7 @@ StepResult<Real> Solver<Exec, Real, Storage, Layout>::solve_updates(const Bounda
     boundary_status_.begin_async();
     status_.begin_async();
 
-    const auto run = [&](const auto& reconstruction, const auto& prepare_factors) {
+    const auto run = [&](const auto& add_convection_correction, const auto& prepare_factors) {
         for (int outer = 0; outer < options_.outer.iterations; ++outer) {
             field_halo_.exchange();
             const auto fill_boundary = [&](const auto& boundary_correction) {
@@ -87,8 +88,7 @@ StepResult<Real> Solver<Exec, Real, Storage, Layout>::solve_updates(const Bounda
 
             const auto rhs = Kokkos::subview(rhs_.overwrite(exec_), Kokkos::ALL(), 0);
             Kokkos::deep_copy(exec_, rhs, base_rhs_);
-            if constexpr (!std::is_same_v<std::remove_cvref_t<decltype(reconstruction)>, cv::NoReconstruction>)
-                convection_->add_correction_async(rhs, boundary, status_, flux, reconstruction, time);
+            add_convection_correction(rhs);
             if (options_.nonorthogonal_correction)
                 diffusion_->add_correction_async(rhs, boundary, status_, law, correction, time);
             rhs_.commit();
@@ -99,31 +99,41 @@ StepResult<Real> Solver<Exec, Real, Storage, Layout>::solve_updates(const Bounda
     if (stencil_) {
         const auto factors = fields::pack(factors_->view());
 
-        const auto with_traces = [&](const auto& inner, const auto& boundary_trace) {
-            const auto traces = rec::FaceTraces{inner, boundary_trace, *stencil_};
-            const auto reconstruction = cv::make_reconstruction(rec::limited(traces, factors), values);
+        with_convection([&](const auto& convection) {
+            const auto with_traces = [&](const auto& inner, const auto& boundary_trace) {
+                const auto traces = rec::FaceTraces{inner, boundary_trace, *stencil_};
+                const auto reconstruction = cv::make_reconstruction(rec::limited(traces, factors), values);
+                const auto checks = [&] {
+                    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(convection)>, CentroidConvection>)
+                        return rec::FaceChecks{traces};
+                    else
+                        return rec::QuadratureFaceChecks{traces, convection.integration_rule()};
+                }();
 
-            run(reconstruction, [&] {
-                if (limit == ts::CellLimiter::BarthJespersen) {
-                    rec::compute_limiters_async<Real>(exec_, values, *cell_stencil_, rec::FaceChecks{traces}, factors);
-                } else if (limit == ts::CellLimiter::Venkatakrishnan) {
-                    const auto epsilon = static_cast<Real>(options_.reconstruction.regularization);
-                    rec::compute_limiters_async<Real>(exec_, values, *cell_stencil_, rec::FaceChecks{traces}, factors,
-                        rec::Venkatakrishnan{rec::ConstantRegularization<Real>{epsilon}});
-                }
-            });
-        };
-        if (quadratic_) {
-            const auto trace = rec::Trace{rec::PointSides{}, quadratic_->formula()};
-            with_traces(trace, trace);
-        } else {
-            const auto gradients = rec::gradient_pack(gradients_->view());
-            const auto boundary_trace = rec::Trace{rec::PointSides{}, rec::Linear{gradients}};
-            detail::with_reconstruction<Real>(options_.reconstruction, gradients,
-                [&](auto inner) { with_traces(inner, boundary_trace); });
-        }
+                run([&](const auto& rhs) {
+                    convection.add_correction_async(rhs, boundary, status_, flux, reconstruction, time);
+                }, [&] {
+                    if (limit == ts::CellLimiter::BarthJespersen) {
+                        rec::compute_limiters_async<Real>(exec_, values, *cell_stencil_, checks, factors);
+                    } else if (limit == ts::CellLimiter::Venkatakrishnan) {
+                        const auto epsilon = static_cast<Real>(options_.reconstruction.regularization);
+                        rec::compute_limiters_async<Real>(exec_, values, *cell_stencil_, checks, factors,
+                            rec::Venkatakrishnan{rec::ConstantRegularization<Real>{epsilon}});
+                    }
+                });
+            };
+            if (quadratic_) {
+                const auto trace = rec::Trace{rec::PointSides{}, quadratic_->formula()};
+                with_traces(trace, trace);
+            } else {
+                const auto gradients = rec::gradient_pack(gradients_->view());
+                const auto boundary_trace = rec::Trace{rec::PointSides{}, rec::Linear{gradients}};
+                detail::with_reconstruction<Real>(options_.reconstruction, gradients,
+                    [&](auto inner) { with_traces(inner, boundary_trace); });
+            }
+        });
     } else {
-        run(cv::NoReconstruction{}, [] {});
+        run([](const auto&) {}, [] {});
     }
 
     boundary_status_.check();

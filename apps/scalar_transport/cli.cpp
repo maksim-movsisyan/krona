@@ -16,7 +16,7 @@ void usage(std::FILE* stream) noexcept {
                "Options:\n"
                "  --field=<name>             Select a scalar (default: phi).\n"
                "  --case=<name>              C++ setup: custom, diffusion, gaussian, smooth_advection,\n"
-               "                             discontinuous_advection (default: custom).\n"
+               "                             discontinuous_advection, transverse_advection (default: custom).\n"
                "  --vtu=<dir>                Override the output directory from TOML.\n"
                "  -v, --verbose              Summary diagnostics.\n"
                "  -vv                        Step and iteration diagnostics.\n"
@@ -117,8 +117,10 @@ void usage(std::FILE* stream) noexcept {
                 else if (value == "gaussian") result.options.problem = Case::gaussian;
                 else if (value == "smooth_advection") result.options.problem = Case::smooth_advection;
                 else if (value == "discontinuous_advection") result.options.problem = Case::discontinuous_advection;
+                else if (value == "transverse_advection") result.options.problem = Case::transverse_advection;
                 else {
-                    fail("Invalid case; expected custom, diffusion, gaussian, smooth_advection or discontinuous_advection",
+                    fail("Invalid case; expected custom, diffusion, gaussian, smooth_advection, "
+                         "discontinuous_advection or transverse_advection",
                          value);
                     return result;
                 }

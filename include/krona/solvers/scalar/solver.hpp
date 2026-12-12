@@ -8,6 +8,7 @@
 #include <krona/linalg/face_assembly.hpp>
 #include <krona/linalg/solver.hpp>
 #include <krona/mesh/device/aux_view.hpp>
+#include <krona/numerics/face_quadrature.hpp>
 #include <krona/numerics/gradient/gradient_operator.hpp>
 #include <krona/numerics/reconstruction/mesh.hpp>
 #include <krona/numerics/time/derivative.hpp>
@@ -28,6 +29,7 @@
 #include <limits>
 #include <optional>
 #include <utility>
+#include <variant>
 
 namespace krona::solvers::scalar {
 
@@ -39,6 +41,7 @@ namespace gr = numerics::gradient;
 namespace rec = numerics::reconstruction;
 namespace nt = numerics::time;
 namespace bc = boundary::scalar;
+namespace fq = numerics::face_quadrature;
 
 namespace detail {
 
@@ -92,8 +95,16 @@ public:
           rhs_(matrix_.distribution()), solution_(matrix_.distribution()), linear_(matrix_, options_.linear),
           status_(exec), boundary_status_(exec), field_halo_(mesh, halo_plan, comm, options_.field_tag, exec) {
         const std::size_t cells = static_cast<std::size_t>(mesh.sizes.n_cells);
-        if (options_.convection)
-            convection_.emplace(cv::ConvectionPlan<Exec, Real>{mesh, connectivity, comm, exec});
+        if (options_.convection) {
+            cv::ConvectionPlan<Exec, Real> plan{mesh, connectivity, comm, exec};
+            if (options_.convection_quadrature == ts::FaceQuadrature::Gauss) {
+                mpi::require(host.n_faces == mesh.sizes.n_faces, "Scalar solver: quadrature mesh face counts differ");
+                const fq::FaceQuadratureStorage storage(fq::build_face_quadrature(host), exec);
+                convection_.template emplace<GaussConvection>(std::move(plan), storage.view(mesh.geometry));
+            } else {
+                convection_.template emplace<CentroidConvection>(std::move(plan));
+            }
+        }
         if (options_.diffusion)
             diffusion_.emplace(df::DiffusionPlan<Exec, Real>{mesh, connectivity, geometry, comm, exec,
                                                              options_.diffusion_geometry});
@@ -235,7 +246,9 @@ private:
     ts::AssemblyStatus<Exec> status_;
     bc::Status<Exec> boundary_status_;
     halo::Exchange<Storage, Exec> field_halo_;
-    std::optional<cv::ConvectionOperator<Exec, Real>> convection_;
+    using CentroidConvection = cv::ConvectionOperator<Exec, Real>;
+    using GaussConvection = cv::ConvectionOperator<Exec, Real, fq::PreparedRule<Space>>;
+    std::variant<std::monostate, CentroidConvection, GaussConvection> convection_;
     std::optional<df::DiffusionOperator<Exec, Real>> diffusion_;
     std::optional<gr::GradientOperator<Exec>> gradient_;
     std::optional<rec::StencilData<Space, Real>> stencil_;
@@ -264,6 +277,9 @@ private:
                      "Scalar solver: invalid outer iteration controls");
         mpi::require(!options.nonorthogonal_correction || options.diffusion,
                      "Scalar solver: nonorthogonal correction requires diffusion");
+        mpi::require(options.convection_quadrature == ts::FaceQuadrature::Centroid ||
+                     (options.convection && options.convection_quadrature == ts::FaceQuadrature::Gauss),
+                     "Scalar solver: invalid convection quadrature");
         if (options.reconstructs()) {
             const auto& reconstruction = options.reconstruction;
             mpi::require(reconstruction.method == ts::ReconstructionMethod::Linear ||
@@ -284,6 +300,14 @@ private:
             }
         }
         return options;
+    }
+
+    template<class Visit>
+    void with_convection(const Visit& visit) const {
+        std::visit([&](const auto& convection) {
+            if constexpr (!std::is_same_v<std::remove_cvref_t<decltype(convection)>, std::monostate>)
+                visit(convection);
+        }, convection_);
     }
 
     template<class Mass>

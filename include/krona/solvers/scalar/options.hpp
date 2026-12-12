@@ -15,6 +15,7 @@ struct Options {
     transport::scalar::diffusion::DiffusionOptions diffusion_geometry;
     numerics::gradient::Options gradient;
     transport::scalar::ReconstructionOptions reconstruction;
+    transport::scalar::FaceQuadrature convection_quadrature = transport::scalar::FaceQuadrature::Centroid;
     transport::scalar::TimeScheme time_scheme = transport::scalar::TimeScheme::BackwardEuler;
     double time_step = 0.01;                                            ///< Fixed transient step size.
     transport::scalar::IterationOptions outer;

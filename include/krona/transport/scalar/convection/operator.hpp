@@ -16,7 +16,8 @@ namespace krona::transport::scalar::convection {
 /// and checks the diagnostic batch after submitting the work.
 /// @tparam Exec Kokkos execution space used by the plan and its kernels.
 /// @tparam Real Floating-point type used to evaluate face fluxes.
-template<class Exec = execution::ExecutionSpace, class Real = ComputeReal>
+/// @tparam Rule CentroidIntegration or a device rule providing points and area weights by face.
+template<class Exec = execution::ExecutionSpace, class Real = ComputeReal, class Rule = CentroidIntegration>
 class ConvectionOperator {
     using Space = typename Exec::memory_space;
     using Policy = Kokkos::RangePolicy<Exec, Kokkos::IndexType<LocalIndex>>;
@@ -28,7 +29,15 @@ public:
 
     /// @brief Retains the validated plan and its borrowed mesh views.
     /// @param plan Plan for the mesh on which the operator will run.
-    explicit ConvectionOperator(plan_type plan) : plan_(std::move(plan)) {}
+    explicit ConvectionOperator(plan_type plan, Rule quadrature = {})
+        : plan_(std::move(plan)), quadrature_(std::move(quadrature)) {
+        if constexpr (!std::is_same_v<Rule, CentroidIntegration>)
+            mpi::require(quadrature_.size() == static_cast<std::size_t>(plan_.mesh_view().sizes.n_faces),
+                         "Scalar convection: quadrature must cover every local face");
+    }
+
+    /// @brief Returns the rule used by flux assembly and any matching limiter checks.
+    [[nodiscard]] const Rule& integration_rule() const noexcept { return quadrature_; }
 
     /// @brief Adds the matrix and RHS contributions from all local faces.
     /// @tparam Target Writable scalar CSR or diagonal component of a block system.
@@ -276,6 +285,7 @@ public:
 
 private:
     plan_type plan_;
+    [[no_unique_address]] Rule quadrature_;
 
     auto stencil_data() const {
         return detail::stencil_data(plan_.mesh_view(), plan_.connectivity_view());
@@ -307,8 +317,8 @@ private:
                              const Reconstruction& reconstruction, Real time) const {
         const auto& exec = execution_space_instance();
         Kokkos::parallel_for("convection/add_rows", Policy(exec, 0, plan_.mesh_view().sizes.n_own),
-            detail::AddRows<AddRhs, Space, Real, Target, Flux, Reconstruction, Flags>{
-                stencil_data(), target, flux, reconstruction, flags, time, faces});
+            detail::AddRows<AddRhs, Space, Real, Target, Flux, Reconstruction, Flags, Rule>{
+                stencil_data(), target, flux, reconstruction, flags, time, faces, quadrature_});
     }
 
     template<class Target, class Flux, class Reconstruction>
@@ -331,8 +341,8 @@ private:
         boundary.for_each_patch([&](auto range, const auto& condition) {
             using C = std::remove_cvref_t<decltype(condition)>;
             Kokkos::parallel_for("convection/add_boundary", Policy(exec, range.begin, range.end),
-                detail::AddBoundary<AddRhs, Space, Real, Target, C, Flux, Reconstruction, Inflow, Flags>{
-                    boundary.geometry_view(), target, condition, flux, reconstruction, inflow, flags, time});
+                detail::AddBoundary<AddRhs, Space, Real, Target, C, Flux, Reconstruction, Inflow, Flags, Rule>{
+                    boundary.geometry_view(), target, condition, flux, reconstruction, inflow, flags, time, quadrature_});
         });
     }
 
@@ -351,8 +361,8 @@ private:
                                const Flux& flux, const Reconstruction& reconstruction, Real time) const {
         const auto& exec = execution_space_instance();
         Kokkos::parallel_for("convection/residual_rows", Policy(exec, 0, plan_.mesh_view().sizes.n_own),
-            detail::ResidualRows<Space, Real, Field, Output, Flux, Reconstruction, Flags>{
-                stencil_data(), field, output, flux, reconstruction, flags, time, faces});
+            detail::ResidualRows<Space, Real, Field, Output, Flux, Reconstruction, Flags, Rule>{
+                stencil_data(), field, output, flux, reconstruction, flags, time, faces, quadrature_});
     }
 
     template<class Field, class Output, class Boundary, class Flux, class Reconstruction, class Inflow>
@@ -363,8 +373,8 @@ private:
         boundary.for_each_patch([&](auto range, const auto& condition) {
             using C = std::remove_cvref_t<decltype(condition)>;
             Kokkos::parallel_for("convection/residual_boundary", Policy(exec, range.begin, range.end),
-                detail::ResidualBoundary<Space, Real, Field, Output, C, Flux, Reconstruction, Inflow, Flags>{
-                    boundary.geometry_view(), field, output, condition, flux, reconstruction, inflow, flags, time});
+                detail::ResidualBoundary<Space, Real, Field, Output, C, Flux, Reconstruction, Inflow, Flags, Rule>{
+                    boundary.geometry_view(), field, output, condition, flux, reconstruction, inflow, flags, time, quadrature_});
         });
     }
 
@@ -374,8 +384,8 @@ private:
         if constexpr (detail::reconstructed<Reconstruction>) {
             const auto& exec = execution_space_instance();
             Kokkos::parallel_for("convection/correction_rows", Policy(exec, 0, plan_.mesh_view().sizes.n_own),
-                detail::CorrectionRows<Space, Real, Output, Flux, Reconstruction, Flags>{
-                    stencil_data(), output, flux, reconstruction, flags, time, faces});
+                detail::CorrectionRows<Space, Real, Output, Flux, Reconstruction, Flags, Rule>{
+                    stencil_data(), output, flux, reconstruction, flags, time, faces, quadrature_});
         }
     }
 
@@ -386,8 +396,8 @@ private:
             const auto& exec = execution_space_instance();
             boundary.for_each_patch([&](auto range, const auto&) {
                 Kokkos::parallel_for("convection/correction_boundary", Policy(exec, range.begin, range.end),
-                    detail::CorrectionBoundary<Space, Real, Output, Flux, Reconstruction, Flags>{
-                        boundary.geometry_view(), output, flux, reconstruction, flags, time});
+                    detail::CorrectionBoundary<Space, Real, Output, Flux, Reconstruction, Flags, Rule>{
+                        boundary.geometry_view(), output, flux, reconstruction, flags, time, quadrature_});
             });
         }
     }

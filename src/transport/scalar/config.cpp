@@ -16,7 +16,14 @@ void validate_tolerances(const toml_config::TomlReader& reader, double relative,
 
 /// @brief Reads the spatial schemes and checks dependencies between them.
 void read_numerics(Configuration& c, const toml::table& n, const toml_config::TomlReader& reader) {
-    reader.check_keys(n, {"gradient", "reconstruction", "diffusion"}, "numerics");
+    reader.check_keys(n, {"gradient", "reconstruction", "convection", "diffusion"}, "numerics");
+
+    const auto& convection = reader.table(n, "convection");
+    reader.check_keys(convection, {"quadrature"}, "numerics.convection");
+    c.convection_quadrature = reader.choice<FaceQuadrature>(convection, "quadrature", "centroid", {
+        {"centroid", FaceQuadrature::Centroid}, {"gauss", FaceQuadrature::Gauss}});
+    if (!c.convection_enabled && c.convection_quadrature == FaceQuadrature::Gauss)
+        reader.error("Gauss quadrature requires enabled convection");
 
     const auto& g = reader.table(n, "gradient");
     reader.check_keys(g, {"method", "interpolation", "pivot_tolerance"}, "gradient");
