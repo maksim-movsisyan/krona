@@ -1,7 +1,8 @@
 #pragma once
 
-#include <krona/diagnostics/detail/storage.hpp>
+#include <krona/diagnostics/device_flags.hpp>
 #include <krona/diagnostics/layout.hpp>
+#include <krona/diagnostics/report.hpp>
 #include <krona/execution/utils.hpp>
 #include <krona/mpi/error.hpp>
 
@@ -9,33 +10,10 @@
 
 namespace krona::diagnostics {
 
-/// @brief Owns a host copy of the slots from a completed diagnostic batch.
-/// @tparam Groups Distinct diagnostic layouts registered with the status.
-template<class... Groups>
-class Report {
-public:
-    /// @brief Reads a slot from one registered group.
-    /// @tparam Group Diagnostic layout of the requested group.
-    /// @param slot Slot to read within that group.
-    /// @return Value saved when the batch completed.
-    template<class Group>
-    [[nodiscard]] typename Group::value_type get(typename Group::slot_type slot) const noexcept {
-        const auto& group = static_cast<const detail::Slots<Group>&>(values_);
-        return group.values[static_cast<std::size_t>(slot)];
-    }
-
-    /// @brief Copies the completed diagnostic data into the report.
-    /// @param values Host values from a completed batch.
-    explicit Report(const detail::Storage<Groups...>& values) : values_(values) {}
-
-private:
-    detail::Storage<Groups...> values_;     ///< Slots owned independently of the status and later batches.
-};
-
-/// @brief Collects diagnostics from kernels submitted to one execution instance.
-/// @tparam Exec Kokkos execution space used for the kernels, resets and copies.
-/// @tparam Groups Distinct diagnostic layouts registered at compile time. A group can define
-/// a static check(read) on the host, where read(slot) returns one value from that group.
+/// @brief Runs batches of diagnostic checks on one execution instance.
+/// @tparam Exec Kokkos execution space that runs the kernels and copies their diagnostics.
+/// @tparam Groups Distinct groups included in the batch. A group can define a host
+/// check(read) function to handle the errors returned by read(slot).
 /// @details Open a batch with begin_async(), submit kernels on the same execution instance,
 /// then call check() before using their results. A later batch reuses the allocation.
 template<class Exec, class... Groups>
@@ -85,8 +63,15 @@ public:
         mpi::require(pending_, "Diagnostics: call begin_async() before submitting kernels");
         mpi::require(exec == exec_, "Diagnostics: execution instance mismatch");
         // Take the address of the typed device subobject without reading its contents on the host.
-        auto& group = static_cast<detail::Slots<Group>&>(*device_.data());
+        auto& group = static_cast<detail::GroupValues<Group>&>(*device_.data());
         return {group.values};
+    }
+
+    /// @brief Borrows the only group when the status was created with a single group.
+    /// @param exec Execution instance that will submit the kernel.
+    /// @return Writable slots for that group.
+    [[nodiscard]] auto device_flags(const Exec& exec) const requires (sizeof...(Groups) == 1) {
+        return (device_flags<Groups>(exec), ...);
     }
 
     /// @brief Reports whether a batch is open.
@@ -99,7 +84,7 @@ public:
 
     /// @brief Copies all slots to the host, waits for the batch and runs the registered checks.
     /// @return Host report that remains valid after the next batch and status destruction.
-    [[nodiscard]] report_type check() {
+    report_type check() {
         mpi::require(pending_, "Diagnostics: no pending assembly");
         return mpi::guarded([&] {
             Kokkos::deep_copy(exec_, host_, device_);
