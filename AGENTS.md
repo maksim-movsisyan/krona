@@ -131,18 +131,15 @@ The maintainer works on `main` in parallel, so branches go stale quickly.
 
 ### Required Builds
 
-For every code change, configure and build **both** execution spaces:
-
-1. `SERIAL` in `build/serial-fp64`.
-2. `CUDA` in `build/cuda-fp64`.
+By default, configure, build, and test `SERIAL` in `build/serial-fp64` (with `nvcc_wrapper` when a GPU is available). Build `CUDA` in `build/cuda-fp64` **only when explicitly requested**.
 
 `FP64` is the baseline profile. Check `MIXED` or `FP32` only when the change affects mixed-precision types or conversions.
 
 **GPU-less sandbox.** Kokkos built with CUDA aborts in `Kokkos::initialize()` without a GPU, even for `SERIAL`. In such an environment:
 
 - Build and run `SERIAL` against the CPU-only Trilinos prefix (`<deps-install>/trilinos-17.2.1-cpu`), without `nvcc_wrapper`.
-- Only **compile** `CUDA` (all targets, including tests) against the CUDA-enabled prefix (`<deps-install>/trilinos-17.2.1`) with `OMPI_CXX=<deps-install>/trilinos-17.2.1/bin/nvcc_wrapper`, and state clearly that CUDA runtime tests were not executed.
-- With a GPU available, `nvcc_wrapper` can also build `SERIAL`, and CTest must run on the `CUDA` build.
+- If `CUDA` is explicitly requested, only **compile** it (all targets, including tests) against the CUDA-enabled prefix (`<deps-install>/trilinos-17.2.1`) with `OMPI_CXX=<deps-install>/trilinos-17.2.1/bin/nvcc_wrapper`, and state clearly that CUDA runtime tests were not executed.
+- With a GPU available, run CTest on `CUDA` as well whenever `CUDA` is requested.
 
 ```bash
 # SERIAL (CPU-only Trilinos prefix, no nvcc_wrapper)
