@@ -324,6 +324,7 @@ else()
 endif()
 krona_require_target(Kokkos::kokkos)
 krona_interface(execution krona::build_config Kokkos::kokkos)
+krona_interface(diagnostics krona::execution krona::mpi)
 
 # Header-only fixed-size math; independent of MPI and generated KRONA config.
 krona_interface(math Kokkos::kokkos)
