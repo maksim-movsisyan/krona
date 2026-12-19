@@ -31,8 +31,26 @@ const auto report = status.check();
 const auto fallbacks = report.get<FluxEvents>(Event::Fallback);
 ```
 
-`begin_async()` queues a reset of every registered group. A batch can use any subset of the groups. Use `set` for flags and `add` for counters. Both write atomically to a slot. The device views borrow the status buffer and are valid for submissions within that batch.
+`begin_async()` queues a reset of every registered group. A batch can use any subset of the groups. Use `set` for flags and `add` for counters. Both write atomically to a slot. The device writers borrow the status buffer and are valid for submissions within that batch. For a status with one group, `device_flags(exec)` selects that group.
 
-Call `check()` before consuming results that may be invalid. It queues one packed copy to the host, waits for the execution instance, and runs the optional group checks in registration order. Unused groups have zero values, so their checks should accept a clear group. The returned report owns its values. It can outlive the status or be read after the next batch has started.
+Call `check()` before consuming results that may be invalid. It queues one packed copy to the host, waits for the execution instance, and runs the optional group checks in registration order. Unused groups have zero values, so their checks should accept a clear group. Keep the returned report if you need the recorded values. It owns its data and stays valid after the next batch or after the status is destroyed.
 
 The status is local to a rank. Any global count or decision is the caller's responsibility. Destroying a status with an open batch waits for pending writes. Use `check()` to run the group checks and collect the counts.
+
+## Report an error from a device function
+
+Use `flags.set(slot)` when the kernel can detect the error and skip its output in the same place. If a helper detects the error and its caller writes the result, pass a `DeviceErrors` handler. It marks the batch flag and tells the caller to skip this result.
+
+```cpp
+#include <krona/diagnostics/device_errors.hpp>
+
+// In the kernel, start a new local flag for each evaluation.
+bool failed = false;
+const krona::diagnostics::DeviceErrors errors(flags, failed);
+const auto result = evaluate(input, errors);
+if (!errors.failed()) output(index) = result;
+```
+
+When a function called by the kernel finds an invalid state, it calls `errors.fail(Error::InvalidState, "Invalid state")`. This sets the shared error flag and marks the current result as failed. After the function returns, the kernel checks `errors.failed()` before writing the result. You can pass `DeviceErrors` by value because its copies refer to the same local flag. On the host, call `status.check()` to wait for the kernels and run the group's error checks.
+
+To stop the run as soon as the function detects an error, include `<krona/diagnostics/abort_errors.hpp>` and pass `AbortErrors{}` to that function. The function still calls `errors.fail(slot, message)`. With `AbortErrors`, this call stops the run immediately and prints the message.
