@@ -32,13 +32,16 @@ namespace detail {
 template<bool Packing, bool UnitStride, class ComponentView, class MapView,
          class PeerView, class SegmentView, class BufferView>
 struct TransferKernel {
-    ComponentView fields;
-    MapView map;
-    PeerView peers;
-    SegmentView segments;
-    BufferView buffer;
-    std::size_t width;
+    ComponentView fields; ///< Registered component pointers and strides.
+    MapView map;          ///< Send or receive slot-to-local-cell map.
+    PeerView peers;       ///< Slot-to-peer index lookup into segments.
+    SegmentView segments; ///< Offset and cell count of each peer's slice.
+    BufferView buffer;    ///< Packed message buffer for this direction.
+    std::size_t width;    ///< Total number of registered scalar components.
 
+    /// @brief Copies one component value for one map slot between field storage and the packed buffer.
+    /// @param c Zero-based component index in [0, width).
+    /// @param i Zero-based slot index in the send or receive map.
     KOKKOS_INLINE_FUNCTION void operator()(std::size_t c, std::size_t i) const {
         // Find the component, peer and local cell for this map slot.
         const auto field = fields(c);
@@ -65,10 +68,10 @@ enum class Transfer {
 };
 
 /// @brief Updates registered ghost values using one packed message per peer and direction.
-/// Register components, call prepare(), then reuse the exchanger for each update.
-/// Keep the mesh maps, fields, communicator and runtimes alive for the life of the exchanger.
 /// @tparam T Mutable scalar type of every registered component, with a matching MPI datatype.
 /// @tparam Exec Kokkos execution space for packing and unpacking. Its memory space holds the packed buffers.
+/// @details Register components, call prepare(), then reuse the exchanger for each update.
+/// Keep the mesh maps, fields, communicator and runtimes alive for the life of the exchanger.
 template<class T = StorageReal, class Exec = execution::ExecutionSpace>
 class Exchange {
     static_assert(!std::is_const_v<T>);
@@ -88,11 +91,18 @@ class Exchange {
     static constexpr bool host_memory = std::is_same_v<memory_space, Kokkos::HostSpace>;
 
     // MPI completion and completion of the ghost writes are separate steps.
-    enum class State { Idle, Communicating, Unpacking };
+    /// @brief Tracks the current phase of an exchange round.
+    enum class State {
+        Idle,          ///< No MPI request or queued ghost unpack is pending.
+        Communicating, ///< MPI sends and receives are in flight after start().
+        Unpacking      ///< MPI finished and receive staging or scatter is queued on exec_.
+    };
+
+    /// @brief Per-peer rank, cell ranges and scalar message counts.
     struct Peer {
-        int rank = 0;
-        detail::Segment send, recv;
-        int send_values = 0, recv_values = 0;
+        int rank = 0;                         ///< Neighbor MPI rank in comm_.
+        detail::Segment send, recv;           ///< Cell-based slices in the send and receive maps.
+        int send_values = 0, recv_values = 0; ///< Scalar counts passed to MPI_Isend and MPI_Irecv.
     };
 
 public:
@@ -173,7 +183,7 @@ public:
     /// @brief Registers every component of a pack in the order in which it appears in the pack.
     /// @tparam Pack A component pack with mutable values all of type T in memory accessible to Exec.
     /// @param pack Descriptors indexed by local cell ID, each covering at least the owned and ghost cells.
-    /// Communicating peers must register the same components in the same order.
+    /// @details Communicating peers must register the same components in the same order.
     template<class Pack>
     void add_pack(const Pack& pack) {
         static_assert(Pack::components > 0);
@@ -213,7 +223,7 @@ public:
     }
 
     /// @brief Checks local maps and prepares reusable buffers for subsequent exchanges.
-    /// Register at least one component before calling, including on ranks with no peers.
+    /// @details Register at least one component before calling, including on ranks with no peers.
     /// This closes registration and waits for the setup copies on execution_space().
     void prepare() {
         mpi::require(!prepared_, "Halo: prepare was already called");
@@ -286,7 +296,7 @@ public:
     }
 
     /// @brief Posts receives, packs outgoing values, then posts sends.
-    /// When sending, this waits for packing and any host staging before MPI reads the buffer.
+    /// @details When sending, this waits for packing and any host staging before MPI reads the buffer.
     /// Finish producers on another execution-space instance before calling.
     /// If the previous round is still marked as unpacking, this waits before reusing its buffers.
     void start() {
@@ -324,7 +334,7 @@ public:
     }
 
     /// @brief Waits for both MPI sends and receives, then queues writes to the ghost cells.
-    /// Subsequent kernels on execution_space() see updated ghosts in order.
+    /// @details Subsequent kernels on execution_space() see updated ghosts in order.
     /// Call wait() before reading the ghosts on the host or using them on another instance.
     void finish_async() {
         mpi::require(state_ == State::Communicating, "Halo: no active MPI exchange");
@@ -345,7 +355,7 @@ public:
     }
 
     /// @brief Completes this exchange's MPI requests and ghost writes.
-    /// The execution-space fence runs when there is an unpack to finish.
+    /// @details The execution-space fence runs when there is an unpack to finish.
     void wait() {
         if (state_ == State::Communicating) finish_async();
         if (state_ == State::Unpacking) {
@@ -358,31 +368,45 @@ public:
     void exchange() { start(); wait(); }
 
     /// @brief Returns the number of registered scalar components. A vector with x, y and z adds three.
+    /// @return Count of scalar components registered for exchange.
     [[nodiscard]] std::size_t component_count() const noexcept { return registered_.size(); }
+
     /// @brief Returns the instance on which to queue work that depends on this exchanger.
+    /// @return Reference to the exchanger's execution-space instance.
     [[nodiscard]] const Exec& execution_space() const noexcept { return exec_; }
+
     /// @brief Reports whether the exchanger still tracks a round as communicating or unpacking.
-    /// finish_async() advances an active MPI exchange. wait() clears any pending state.
+    /// @return True while state is not Idle.
+    /// @details finish_async() advances an active MPI exchange. wait() clears any pending state.
     [[nodiscard]] bool pending() const noexcept { return state_ != State::Idle; }
 
 private:
-    Exec exec_;
-    mpi::CommView comm_;
-    int tag_;
-    Transfer transfer_;
-    MPI_Datatype datatype_ = MPI_DATATYPE_NULL;
-    LocalIndex n_own_, n_cells_;
-    map_type send_map_, recv_map_;
-    std::vector<Peer> peers_;
-    std::vector<component_type> registered_;
-    std::vector<MPI_Request> requests_;
-    components_type components_;
-    segments_type send_segments_, recv_segments_;
-    peers_type send_peers_, recv_peers_;
-    buffer_type send_, recv_;
-    host_buffer_type send_host_, recv_host_;
-    bool prepared_ = false, unit_stride_ = true;
-    State state_ = State::Idle;
+    // Execution, communicator and transfer configuration.
+    Exec exec_;                                   ///< Execution-space instance for setup, pack/unpack and staging.
+    mpi::CommView comm_;                          ///< Borrowed MPI communicator matching peer rank numbering.
+    int tag_;                                     ///< MPI tag shared by communicating ranks in this group.
+    Transfer transfer_;                           ///< Selects host-staged or device-direct MPI buffers.
+    MPI_Datatype datatype_ = MPI_DATATYPE_NULL;   ///< Cached MPI datatype corresponding to T.
+
+    // Borrowed mesh sizes and local cell maps.
+    LocalIndex n_own_, n_cells_;                  ///< Owned cell count and total (owned plus ghost) cell count.
+    map_type send_map_, recv_map_;                ///< Borrowed maps of owned send cells and ghost receive slots.
+
+    // Host-side registration and MPI request bookkeeping.
+    std::vector<Peer> peers_;                     ///< Copied neighbor ranks, map segments and scalar payload counts.
+    std::vector<component_type> registered_;      ///< Registered component descriptors before prepare() uploads them.
+    std::vector<MPI_Request> requests_;           ///< Active MPI_Irecv and MPI_Isend request handles.
+
+    // Device-accessible tables and reusable packed communication buffers.
+    components_type components_;                  ///< Uploaded component descriptors read by TransferKernel.
+    segments_type send_segments_, recv_segments_; ///< Per-peer map ranges for packing and unpacking.
+    peers_type send_peers_, recv_peers_;          ///< Per-slot peer index tables for packing and unpacking.
+    buffer_type send_, recv_;                     ///< Packed buffers in Exec::memory_space.
+    host_buffer_type send_host_, recv_host_;      ///< Host staging buffers used when HostStaged runs off HostSpace.
+
+    // Lifecycle and layout flags.
+    bool prepared_ = false, unit_stride_ = true;  ///< Set after prepare(); tracks whether all strides are 1.
+    State state_ = State::Idle;                   ///< Current phase of the active exchange round.
 
     /// @brief Builds the segment table and its slot-to-peer lookup for one direction.
     /// @param segments Output table with the start and length of each peer's map slice.
@@ -411,20 +435,31 @@ private:
         });
     }
 
+    /// @brief Selects the send buffer pointer passed to MPI_Isend.
+    /// @return Pointer to send_ (host memory or DeviceDirect) or send_host_ (HostStaged off HostSpace).
     T* send_pointer() const noexcept {
         if constexpr (host_memory) return send_.data();
         else return transfer_ == Transfer::DeviceDirect ? send_.data() : send_host_.data();
     }
+
+    /// @brief Selects the receive buffer pointer passed to MPI_Irecv.
+    /// @return Pointer to recv_ (host memory or DeviceDirect) or recv_host_ (HostStaged off HostSpace).
     T* recv_pointer() const noexcept {
         if constexpr (host_memory) return recv_.data();
         else return transfer_ == Transfer::DeviceDirect ? recv_.data() : recv_host_.data();
-    }   
+    }
 
+    /// @brief Registers every component index in I from a validated component pack.
+    /// @tparam Pack Homogeneous writable ComponentPack matching T.
+    /// @tparam I Zero-based component indices covering [0, Pack::components).
+    /// @param pack Source component pack whose descriptors are registered in order.
     template<class Pack, std::size_t... I>
     void add_pack_impl(const Pack& pack, std::index_sequence<I...>) {
         (add_component(pack.template component<I>()), ...);
     }
 
+    /// @brief Launches the gather kernel that packs owned cell values into send_.
+    /// @tparam UnitStride True when every registered component has unit cell stride.
     template<bool UnitStride>
     void pack() {
         const auto width = registered_.size();
@@ -434,6 +469,8 @@ private:
             Kernel{components_, send_map_, send_peers_, send_segments_, send_, width});
     }
 
+    /// @brief Launches the scatter kernel that writes received values from recv_ into ghost cells.
+    /// @tparam UnitStride True when every registered component has unit cell stride.
     template<bool UnitStride>
     void unpack() {
         const auto width = registered_.size();
