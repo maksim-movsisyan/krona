@@ -59,7 +59,7 @@ void additive(const Exec& exec)
         op.add_system_async(ts::SystemView{values, rhs, entries}, status, derivative, tt::CellMass{mass}, h);
         op.add_residual_async(phi, residual, status, derivative, tt::CellMass{mass}, h);
         const auto report = status.check();
-        check(!report.has_local_diffusion_anchor, "A temporal diagonal is not a diffusion boundary anchor");
+        check(!ts::has_local_diffusion_anchor(report), "A temporal diagonal is not a diffusion boundary anchor");
     });
 
     // Compare additive coefficient changes and residuals while checking off-diagonal sentinels.
@@ -450,7 +450,7 @@ void empty_rank(const Exec& exec)
     if (comm.rank() == 0) {
         status.begin_async();
         const auto report = status.check();
-        check(!report.has_local_diffusion_anchor, "An empty batch contains no diffusion anchors");
+        check(!ts::has_local_diffusion_anchor(report), "An empty batch contains no diffusion anchors");
     }
     mpi::barrier(comm);
 }

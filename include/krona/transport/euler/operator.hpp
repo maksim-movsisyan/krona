@@ -48,19 +48,20 @@ public:
     /// @tparam Reconstruction Bound face profiles for pressure, velocity and temperature.
     /// @tparam Output Writable pack ordered as mass, three momentum components and energy.
     /// @tparam Rule CentroidIntegration or a prepared face rule with size, point_count and point access.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param reconstruction Cell values and formulas with all inputs ready for the selected faces.
     /// @param output Residual to increment. Entries outside the selected owned rows are untouched.
     /// @param status Active assembly batch on this operator's execution instance.
     /// @param faces Half-open range of inner faces, including MPI interface faces if selected.
     /// @param cells Half-open range of owned rows.
     /// @param rule Samples in the local face order of the plan using its face normals.
-    template<class Reconstruction, class Output, class Rule = CentroidIntegration>
-    void add_inner_residual_async(Reconstruction reconstruction, Output output, AssemblyStatus<Exec>& status,
+    template<class Reconstruction, class Output, class Rule = CentroidIntegration, class... Groups>
+    void add_inner_residual_async(Reconstruction reconstruction, Output output, diagnostics::Status<Exec, Groups...>& status,
                                   FaceRange faces = {}, numerics::reconstruction::CellRange cells = {},
                                   const Rule& rule = {}) const {
         validate_residual_rule(rule);
         validate_residual(reconstruction, output, false, false);
-        submit_inner_residual(reconstruction, output, status.device_flags(execution_space_instance()),
+        submit_inner_residual(reconstruction, output, status.template device_flags<DiagnosticGroup>(execution_space_instance()),
                               inner_range(faces), cell_range(cells), rule);
     }
 
@@ -70,6 +71,7 @@ public:
     /// @tparam Boundary Physical boundary manager for the mesh held by the plan.
     /// @tparam Closure Policy that supplies the exterior trace to the Riemann solver.
     /// @tparam Rule CentroidIntegration or a prepared face rule with size, point_count and point access.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param reconstruction Cell values and boundary reconstruction inputs.
     /// @param output Residual to increment.
     /// @param boundary Manager with the patch conditions and face geometry.
@@ -80,31 +82,31 @@ public:
     /// @param rule Samples in the local face order of the plan using its face normals.
     /// @details Use EvaluatedExterior or a point-aware custom closure with prepared quadrature.
     template<class Reconstruction, class Output, class Boundary, class Closure = PreparedExterior,
-             class Rule = CentroidIntegration>
+             class Rule = CentroidIntegration, class... Groups>
     void add_boundary_residual_async(Reconstruction reconstruction, Output output, const Boundary& boundary,
-                                     AssemblyStatus<Exec>& status, Closure closure = {}, Real time = 0,
+                                     diagnostics::Status<Exec, Groups...>& status, Closure closure = {}, Real time = 0,
                                      numerics::reconstruction::CellRange cells = {}, const Rule& rule = {}) const {
         validate_residual_rule<Closure>(rule);
         validate_boundary_request<Closure>(boundary, time);
         validate_residual(reconstruction, output, true, detail::uses_prepared_face<Closure>);
-        submit_boundary_residual(reconstruction, output, boundary, status.device_flags(execution_space_instance()),
-                                 closure, time, cell_range(cells), rule);
+        const auto flags = status.template device_flags<DiagnosticGroup>(execution_space_instance());
+        submit_boundary_residual(reconstruction, output, boundary, flags, closure, time, cell_range(cells), rule);
     }
 
     /// @brief Adds all inner-face and boundary contributions without waiting or clearing the residual.
     /// The caller makes halo data ready before this call.
     /// @copydetails add_boundary_residual_async
     template<class Reconstruction, class Output, class Boundary, class Closure = PreparedExterior,
-             class Rule = CentroidIntegration>
+             class Rule = CentroidIntegration, class... Groups>
     void add_residual_async(Reconstruction reconstruction, Output output, const Boundary& boundary,
-                            AssemblyStatus<Exec>& status, Closure closure = {}, Real time = 0,
+                            diagnostics::Status<Exec, Groups...>& status, Closure closure = {}, Real time = 0,
                             numerics::reconstruction::CellRange cells = {}, const Rule& rule = {}) const {
         // Check the full request before either kernel can change the residual.
         validate_residual_rule<Closure>(rule);
         validate_boundary_request<Closure>(boundary, time);
         validate_residual(reconstruction, output, true, detail::uses_prepared_face<Closure>);
         cells = cell_range(cells);
-        const auto flags = status.device_flags(execution_space_instance());
+        const auto flags = status.template device_flags<DiagnosticGroup>(execution_space_instance());
         submit_inner_residual(reconstruction, output, flags, inner_range({}), cells, rule);
         submit_boundary_residual(reconstruction, output, boundary, flags, closure, time, cells, rule);
     }
@@ -114,14 +116,15 @@ public:
     /// @tparam Target Writable BSR blocks and the face-to-entry map.
     /// @tparam Primitives Pack of pressure, velocity and temperature at cell centres.
     /// @tparam Linearization Policy that returns the owner and neighbour derivative blocks.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param target Matrix entries to increment.
     /// @param values Primitive states including all halo values used by the selected faces.
     /// @param status Active assembly batch.
     /// @param linearization Derivative policy such as FrozenRusanov.
     /// @param faces Half-open inner-face range.
     /// @param cells Half-open owned-row range.
-    template<class Target, class Primitives, class Linearization>
-    void add_inner_jacobian_async(Target target, Primitives values, AssemblyStatus<Exec>& status,
+    template<class Target, class Primitives, class Linearization, class... Groups>
+    void add_inner_jacobian_async(Target target, Primitives values, diagnostics::Status<Exec, Groups...>& status,
                                   Linearization linearization, FaceRange faces = {}, numerics::reconstruction::CellRange cells = {}) const {
         validate_jacobian_target(target.blocks, target.entries);
         transport::detail::validate_pack<Exec, 5, false>(values, static_cast<std::size_t>(plan_.mesh_view().sizes.n_cells));
@@ -136,6 +139,7 @@ public:
     /// @tparam Boundary Physical boundary manager for the mesh held by the plan.
     /// @tparam Closure Exterior trace policy used in the residual.
     /// @tparam Linearization Policy that returns a boundary flux derivative for one face.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param target Matrix whose owner diagonal blocks are incremented.
     /// @param reconstruction Primitive fields and interior trace formulas.
     /// @param boundary Manager supplying the conditions and face geometry.
@@ -145,9 +149,9 @@ public:
     /// @param cells Only boundary faces owned by a cell in this range contribute.
     /// @param linearization Boundary derivative policy. The default uses finite differences.
     template<class Target, class Reconstruction, class Boundary, class Closure,
-             class Linearization = FiniteDifferenceBoundary>
+             class Linearization = FiniteDifferenceBoundary, class... Groups>
     void add_boundary_jacobian_async(Target target, Reconstruction reconstruction, const Boundary& boundary,
-                                     AssemblyStatus<Exec>& status, Closure closure,
+                                     diagnostics::Status<Exec, Groups...>& status, Closure closure,
                                      Real time = 0, numerics::reconstruction::CellRange cells = {},
                                      Linearization linearization = {}) const {
         validate_jacobian_target(target.blocks, target.entries);
@@ -163,6 +167,7 @@ public:
     /// @tparam InnerLinearization Policy that differentiates inner-face fluxes.
     /// @tparam Closure Exterior trace policy used in the residual.
     /// @tparam BoundaryLinearization Policy that differentiates the exterior boundary flux.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param target Matrix entries to increment.
     /// @param reconstruction Primitive fields and interior trace formulas.
     /// @param boundary Manager supplying the conditions and face geometry.
@@ -173,9 +178,9 @@ public:
     /// @param cells Half-open owned-row range.
     /// @param outer Boundary derivative policy. The default uses finite differences.
     template<class Target, class Reconstruction, class Boundary, class InnerLinearization, class Closure,
-             class BoundaryLinearization = FiniteDifferenceBoundary>
+             class BoundaryLinearization = FiniteDifferenceBoundary, class... Groups>
     void add_jacobian_async(Target target, Reconstruction reconstruction, const Boundary& boundary,
-                            AssemblyStatus<Exec>& status, InnerLinearization inner, Closure closure, Real time = 0,
+                            diagnostics::Status<Exec, Groups...>& status, InnerLinearization inner, Closure closure, Real time = 0,
                             numerics::reconstruction::CellRange cells = {}, BoundaryLinearization outer = {}) const {
         validate_jacobian_target(target.blocks, target.entries);
         validate_boundary_request<Closure>(boundary, time);
@@ -279,11 +284,11 @@ private:
         });
     }
 
-    template<class Target, class Primitives, class Linearization>
-    void submit_inner_jacobian(Target target, Primitives values, AssemblyStatus<Exec>& status,
+    template<class Target, class Primitives, class Linearization, class... Groups>
+    void submit_inner_jacobian(Target target, Primitives values, diagnostics::Status<Exec, Groups...>& status,
                                Linearization linearization, FaceRange faces, numerics::reconstruction::CellRange cells) const {
         const auto& exec = execution_space_instance();
-        const auto flags = status.device_flags(exec);
+        const auto flags = status.template device_flags<DiagnosticGroup>(exec);
         if (faces.begin == faces.end || cells.begin == cells.end) return;
         using Rows = detail::InnerJacobianRows<Space, Real, Accumulator, Target, Primitives, StateLaw, Linearization,
                                                decltype(flags)>;
@@ -294,12 +299,12 @@ private:
         });
     }
 
-    template<class Target, class Reconstruction, class Boundary, class Closure, class Linearization>
+    template<class Target, class Reconstruction, class Boundary, class Closure, class Linearization, class... Groups>
     void submit_boundary_jacobian(Target target, Reconstruction reconstruction, const Boundary& boundary,
-                                  AssemblyStatus<Exec>& status, Closure closure, Real time, 
+                                  diagnostics::Status<Exec, Groups...>& status, Closure closure, Real time,
                                   numerics::reconstruction::CellRange cells, Linearization linearization) const {
         const auto& exec = execution_space_instance();
-        const auto flags = status.device_flags(exec);
+        const auto flags = status.template device_flags<DiagnosticGroup>(exec);
         if (cells.begin == cells.end) return;
         const auto physics = detail::Physics<Real, Reconstruction, StateLaw, Solver, decltype(flags)>{
             reconstruction, law_, solver_, flags};

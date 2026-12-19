@@ -21,7 +21,7 @@ template<class Exec = execution::ExecutionSpace, class Real = ComputeReal, class
 class ConvectionOperator {
     using Space = typename Exec::memory_space;                               ///< Memory space of the borrowed mesh views.
     using Policy = Kokkos::RangePolicy<Exec, Kokkos::IndexType<LocalIndex>>; ///< Local cell or face iteration policy.
-    using Flags = typename AssemblyStatus<Exec>::flags_type;                 ///< Writable diagnostics passed to device functors.
+    using Flags = diagnostics::DeviceFlags<DiagnosticGroup>;                 ///< Writable diagnostics passed to device functors.
 public:
     using execution_space = Exec;                   ///< Execution space used for submissions.
     using memory_space = Space;                     ///< Memory space of the assembly views.
@@ -160,7 +160,7 @@ public:
         mpi::guarded([&] {
             validate_inputs(boundary, flux, reconstruction, time);
             detail::validate_residual<Exec>(field, output, cell_count(), owned_rows());
-            const auto flags = status.device_flags(execution_space_instance());
+            const auto flags = status.template device_flags<DiagnosticGroup>(execution_space_instance());
             submit_inner_residual(field, output, flags, all_inner_faces(), flux, reconstruction, time);
             submit_boundary_residual(field, output, boundary, flags, flux, reconstruction, inflow, time);
         });
@@ -186,7 +186,7 @@ public:
             detail::validate_time(time);
             detail::validate_providers(plan_, flux, reconstruction, false);
             detail::validate_residual<Exec>(field, output, cell_count(), owned_rows());
-            const auto flags = status.device_flags(execution_space_instance());
+            const auto flags = status.template device_flags<DiagnosticGroup>(execution_space_instance());
             if (faces.begin == faces.end)
                 return;
             submit_inner_residual(field, output, flags, faces, flux, reconstruction, time);
@@ -216,7 +216,7 @@ public:
         mpi::guarded([&] {
             validate_inputs(boundary, flux, reconstruction, time);
             detail::validate_residual<Exec>(field, output, owned_rows(), owned_rows());
-            const auto flags = status.device_flags(execution_space_instance());
+            const auto flags = status.template device_flags<DiagnosticGroup>(execution_space_instance());
             submit_boundary_residual(field, output, boundary, flags, flux, reconstruction, inflow, time);
         });
     }
@@ -240,7 +240,7 @@ public:
         mpi::guarded([&] {
             validate_inputs(boundary, flux, reconstruction, time);
             scalar::detail::validate_output<Exec>(output, owned_rows());
-            const auto flags = status.device_flags(execution_space_instance());
+            const auto flags = status.template device_flags<DiagnosticGroup>(execution_space_instance());
             submit_inner_correction(output, flags, all_inner_faces(), flux, reconstruction, time);
             submit_boundary_correction(output, boundary, flags, flux, reconstruction, time);
         });
@@ -264,7 +264,7 @@ public:
             detail::validate_time(time);
             detail::validate_providers(plan_, flux, reconstruction, false);
             scalar::detail::validate_output<Exec>(output, owned_rows());
-            const auto flags = status.device_flags(execution_space_instance());
+            const auto flags = status.template device_flags<DiagnosticGroup>(execution_space_instance());
             if (faces.begin == faces.end)
                 return;
             submit_inner_correction(output, flags, faces, flux, reconstruction, time);
@@ -288,7 +288,7 @@ public:
         mpi::guarded([&] {
             validate_inputs(boundary, flux, reconstruction, time);
             scalar::detail::validate_output<Exec>(output, owned_rows());
-            const auto flags = status.device_flags(execution_space_instance());
+            const auto flags = status.template device_flags<DiagnosticGroup>(execution_space_instance());
             submit_boundary_correction(output, boundary, flags, flux, reconstruction, time);
         });
     }
@@ -321,7 +321,7 @@ private:
         mpi::guarded([&] {
             validate_inputs(boundary, flux, reconstruction, time, AddRhs);
             detail::validate_system<Exec, AddRhs>(target, plan_.mesh_view().sizes);
-            const auto flags = status.device_flags(execution_space_instance());
+            const auto flags = status.template device_flags<DiagnosticGroup>(execution_space_instance());
             submit_inner_system<AddRhs>(target, flags, all_inner_faces(), flux, reconstruction, time);
             submit_boundary_system<AddRhs>(target, boundary, flags, flux, reconstruction, inflow, time);
         });
@@ -347,7 +347,7 @@ private:
             detail::validate_time(time);
             detail::validate_providers(plan_, flux, reconstruction, false, AddRhs);
             detail::validate_system<Exec, AddRhs>(target, sizes);
-            const auto flags = status.device_flags(execution_space_instance());
+            const auto flags = status.template device_flags<DiagnosticGroup>(execution_space_instance());
             if (faces.begin == faces.end)
                 return;
             submit_inner_system<AddRhs>(target, flags, faces, flux, reconstruction, time);
@@ -375,7 +375,7 @@ private:
         mpi::guarded([&] {
             validate_inputs(boundary, flux, reconstruction, time, AddRhs);
             detail::validate_system<Exec, AddRhs>(target, plan_.mesh_view().sizes);
-            const auto flags = status.device_flags(execution_space_instance());
+            const auto flags = status.template device_flags<DiagnosticGroup>(execution_space_instance());
             submit_boundary_system<AddRhs>(target, boundary, flags, flux, reconstruction, inflow, time);
         });
     }

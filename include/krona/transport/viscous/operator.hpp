@@ -60,6 +60,7 @@ public:
     /// @tparam Values Readable five-component pack of cell-centred primitive variables.
     /// @tparam Gradients Readable 15-component pack of Cartesian cell gradients.
     /// @tparam Output Writable five-component residual pack indexed by owned cell ID.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param values Primitive values ready in owned cells. Also supply current MPI ghost
     /// values when the range reaches the interface faces.
     /// @param gradients Cell gradients with the same owned and ghost coverage as values.
@@ -67,9 +68,9 @@ public:
     /// @param status Open assembly batch on the plan's execution instance.
     /// @param faces Half-open range of local inner face IDs. The default covers all inner
     /// faces, including MPI interfaces. Use end = -1 to extend the range to the end.
-    template<class Values, class Gradients, class Output>
+    template<class Values, class Gradients, class Output, class... Groups>
     void add_inner_residual_async(const Values& values, const Gradients& gradients, Output output,
-        AssemblyStatus<Exec>& status, FaceRange faces = {}) const {
+        diagnostics::Status<Exec, Groups...>& status, FaceRange faces = {}) const {
         submit_inner<false>(values, gradients, output, status, faces);
     }
 
@@ -78,6 +79,7 @@ public:
     /// @tparam Gradients Readable 15-component pack of Cartesian cell gradients.
     /// @tparam Output Writable five-component residual pack indexed by owned cell ID.
     /// @tparam Boundary Finalized physical boundary manager with a compressible thermal model.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param values Primitive values in owned cells.
     /// @param gradients Cell gradients in owned cells.
     /// @param output Residual to increment atomically at each boundary face's owner.
@@ -85,9 +87,9 @@ public:
     /// catalog, on the same execution instance as the plan.
     /// @param status Open assembly batch on the plan's execution instance.
     /// @param time Finite physical time at which to sample boundary profiles.
-    template<class Values, class Gradients, class Output, class Boundary>
+    template<class Values, class Gradients, class Output, class Boundary, class... Groups>
     void add_boundary_residual_async(const Values& values, const Gradients& gradients, Output output,
-        const Boundary& boundary, AssemblyStatus<Exec>& status, Real time = 0) const {
+        const Boundary& boundary, diagnostics::Status<Exec, Groups...>& status, Real time = 0) const {
         submit_boundary<false>(values, gradients, output, boundary, status, WallLinearization{}, time);
     }
 
@@ -96,6 +98,7 @@ public:
     /// @tparam Gradients Readable 15-component pack of Cartesian cell gradients.
     /// @tparam Output Writable five-component residual pack indexed by owned cell ID.
     /// @tparam Boundary Finalized physical boundary manager with a compressible thermal model.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param values Primitive values in owned cells and current MPI ghosts.
     /// @param gradients Cell gradients in owned cells and current MPI ghosts.
     /// @param output Residual to increment by minus the integrated outward viscous flux.
@@ -103,9 +106,9 @@ public:
     /// mesh, patch numbering and execution instance.
     /// @param status Open assembly batch shared by both submissions.
     /// @param time Finite physical time at which to sample boundary profiles.
-    template<class Values, class Gradients, class Output, class Boundary>
+    template<class Values, class Gradients, class Output, class Boundary, class... Groups>
     void add_residual_async(const Values& values, const Gradients& gradients, Output output,
-        const Boundary& boundary, AssemblyStatus<Exec>& status, Real time = 0) const {
+        const Boundary& boundary, diagnostics::Status<Exec, Groups...>& status, Real time = 0) const {
         add_inner_residual_async(values, gradients, output, status);
         add_boundary_residual_async(values, gradients, output, boundary, status, time);
     }
@@ -115,6 +118,7 @@ public:
     /// @tparam Values Readable five-component pack of cell-centred primitive variables.
     /// @tparam Gradients Readable 15-component pack of Cartesian cell gradients.
     /// @tparam Target Writable 5x5 block view with its cell-to-diagonal and face-to-entry maps.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param values Primitive values in owned cells and current MPI ghosts when the range
     /// reaches the interface faces.
     /// @param gradients Cell gradients with the same owned and ghost coverage as values.
@@ -123,9 +127,9 @@ public:
     /// @param status Open assembly batch on the plan's execution instance.
     /// @param faces Half-open range of local inner face IDs, including MPI interfaces if selected.
     /// The default covers all inner faces. Use end = -1 to extend the range to the end.
-    template<class Values, class Gradients, class Target>
+    template<class Values, class Gradients, class Target, class... Groups>
     void add_inner_jacobian_async(const Values& values, const Gradients& gradients, Target target,
-        AssemblyStatus<Exec>& status, FaceRange faces = {}) const {
+        diagnostics::Status<Exec, Groups...>& status, FaceRange faces = {}) const {
         submit_inner<true>(values, gradients, target, status, faces);
     }
 
@@ -136,6 +140,7 @@ public:
     /// @tparam Boundary Finalized physical boundary manager with a compressible thermal model.
     /// @tparam Linearization Device-callable policy returning the outward flux derivative per
     /// unit area with respect to the owner's conservative variables.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param values Primitive values in owned cells.
     /// @param gradients Cell gradients in owned cells.
     /// @param target Matrix whose owner diagonal blocks are incremented atomically.
@@ -146,9 +151,9 @@ public:
     /// time as for the corresponding residual.
     /// @param linearize Boundary derivative policy. WallLinearization uses analytic relations
     /// on walls and symmetry faces and finite differences for other conditions.
-    template<class Values, class Gradients, class Target, class Boundary, class Linearization = WallLinearization>
+    template<class Values, class Gradients, class Target, class Boundary, class Linearization = WallLinearization, class... Groups>
     void add_boundary_jacobian_async(const Values& values, const Gradients& gradients, Target target,
-        const Boundary& boundary, AssemblyStatus<Exec>& status, Real time = 0, Linearization linearize = {}) const {
+        const Boundary& boundary, diagnostics::Status<Exec, Groups...>& status, Real time = 0, Linearization linearize = {}) const {
         submit_boundary<true>(values, gradients, target, boundary, status, linearize, time);
     }
 
@@ -158,6 +163,7 @@ public:
     /// @tparam Target Writable 5x5 block view with its cell-to-diagonal and face-to-entry maps.
     /// @tparam Boundary Finalized physical boundary manager with a compressible thermal model.
     /// @tparam Linearization Device-callable policy returning a boundary flux Jacobian per unit area.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param values Primitive values in owned cells and current MPI ghosts.
     /// @param gradients Cell gradients in owned cells and current MPI ghosts.
     /// @param target Matrix whose locally owned diagonal and neighbour blocks are incremented.
@@ -166,18 +172,18 @@ public:
     /// @param status Open assembly batch shared by both submissions.
     /// @param time Finite physical time at which to sample boundary profiles.
     /// @param linearize Policy used for the physical boundary contributions.
-    template<class Values, class Gradients, class Target, class Boundary, class Linearization = WallLinearization>
+    template<class Values, class Gradients, class Target, class Boundary, class Linearization = WallLinearization, class... Groups>
     void add_jacobian_async(const Values& values, const Gradients& gradients, Target target,
-        const Boundary& boundary, AssemblyStatus<Exec>& status, Real time = 0, Linearization linearize = {}) const {
+        const Boundary& boundary, diagnostics::Status<Exec, Groups...>& status, Real time = 0, Linearization linearize = {}) const {
         add_inner_jacobian_async(values, gradients, target, status);
         add_boundary_jacobian_async(values, gradients, target, boundary, status, time, linearize);
     }
 
 private:
-    const Plan* plan_;      ///< Borrowed plan supplying the mesh, patch catalog and execution instance.
-    Properties properties_; ///< Stored policy for face transport coefficients.
-    EOS eos_;               ///< Stored equation of state for inner-face Jacobian columns.
-    Real bulk_;            ///< Uniform bulk viscosity.
+    const Plan* plan_;       ///< Borrowed plan supplying the mesh, patch catalog and execution instance.
+    Properties properties_;  ///< Stored policy for face transport coefficients.
+    EOS eos_;                ///< Stored equation of state for inner-face Jacobian columns.
+    Real bulk_;              ///< Uniform bulk viscosity.
 
     /// @brief Checks input pack coverage and the selected destination before launch.
     /// @tparam Jacobian True to validate matrix blocks and entry maps, false to validate a residual pack.
@@ -203,25 +209,26 @@ private:
     /// @brief Validates a face range and launches one work item per owned cell.
     /// Each work item gathers the selected inner faces incident to its cell.
     /// @tparam Jacobian True for block assembly, false for residual accumulation.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param values Cell primitive pack with the owned and ghost coverage for the range.
     /// @param gradients Cell gradient pack with the same coverage as values.
     /// @param target Destination for the owned rows.
     /// @param status Open assembly batch supplying the device error flags.
     /// @param faces Half-open local inner face range to resolve and validate.
-    template<bool Jacobian, class Values, class Gradients, class Target>
-    void submit_inner(const Values& values, const Gradients& gradients, Target target, AssemblyStatus<Exec>& status,
+    template<bool Jacobian, class Values, class Gradients, class Target, class... Groups>
+    void submit_inner(const Values& values, const Gradients& gradients, Target target, diagnostics::Status<Exec, Groups...>& status,
                       FaceRange faces) const {
         const auto mesh = plan_->mesh_view();
         faces = detail::inner_range(faces, mesh.sizes.n_inner_faces);
         const LocalIndex count = faces.end > mesh.sizes.n_internal_faces ? mesh.sizes.n_cells : mesh.sizes.n_own;
         validate<Jacobian>(values, gradients, target, count);
         const auto& exec = plan_->execution_space_instance();
-        const auto flags = status.device_flags(exec);
+        const auto flags = status.template device_flags<DiagnosticGroup>(exec);
         if (faces.begin == faces.end) return;
 
         const detail::Fields inputs{values, gradients};
         using Rows = detail::InnerRows<Jacobian, Space, Real, Accumulator, Target, decltype(inputs),
-                                       Properties, EOS, typename AssemblyStatus<Exec>::Flags>;
+                                       Properties, EOS, diagnostics::DeviceFlags<DiagnosticGroup>>;
         using Policy = Kokkos::RangePolicy<Exec, Kokkos::IndexType<LocalIndex>>;
         mpi::guarded([&] {
             Kokkos::parallel_for(Jacobian ? "viscous/inner_jacobian" : "viscous/inner_residual",
@@ -233,6 +240,7 @@ private:
 
     /// @brief Validates the boundary inputs and queues one work item per physical boundary face.
     /// @tparam Jacobian True for diagonal block assembly, false for residual accumulation.
+    /// @tparam Groups Diagnostic groups registered with the status, including this operator's group.
     /// @param values Cell primitive pack covering the owned cells.
     /// @param gradients Cell gradient pack covering the owned cells.
     /// @param target Destination for the atomic owner updates.
@@ -240,17 +248,17 @@ private:
     /// @param status Open assembly batch supplying the device error flags.
     /// @param linearize Derivative policy used by the Jacobian work items.
     /// @param time Time passed to the boundary profiles.
-    template<bool Jacobian, class Values, class Gradients, class Target, class Boundary, class Linearization>
+    template<bool Jacobian, class Values, class Gradients, class Target, class Boundary, class Linearization, class... Groups>
     void submit_boundary(const Values& values, const Gradients& gradients, Target target, const Boundary& boundary,
-        AssemblyStatus<Exec>& status, Linearization linearize, Real time) const {
+        diagnostics::Status<Exec, Groups...>& status, Linearization linearize, Real time) const {
         validate<Jacobian>(values, gradients, target, plan_->mesh_view().sizes.n_own);
         detail::validate_boundary(*plan_, boundary, time);
-        const auto flags = status.device_flags(plan_->execution_space_instance());
+        const auto flags = status.template device_flags<DiagnosticGroup>(plan_->execution_space_instance());
 
         const detail::Fields inputs{values, gradients};
         const auto areas = plan_->mesh_view().geometry.face_area;
         using Faces = detail::BoundaryFaces<Jacobian, Real, Accumulator, Target, decltype(inputs), Properties,
-            typename Boundary::model_type, Linearization, typename AssemblyStatus<Exec>::Flags, decltype(areas)>;
+            typename Boundary::model_type, Linearization, diagnostics::DeviceFlags<DiagnosticGroup>, decltype(areas)>;
         boundary.for_each_face_async(Faces{target, inputs, properties_, boundary.model(), linearize, flags, bulk_, areas},
                                      time);
     }

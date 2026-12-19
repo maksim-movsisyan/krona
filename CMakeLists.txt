@@ -779,7 +779,7 @@ target_link_libraries(krona_boundary_physical
     #===========================
     #=== TRANSPORT TRANSIENT ===
     #===========================
-krona_interface(transport_transient krona::fields krona::time_derivative)
+krona_interface(transport_transient krona::fields krona::time_derivative krona::diagnostics)
 
 
     #========================
@@ -793,8 +793,8 @@ target_link_libraries(krona_transport_scalar_config
     PUBLIC krona::gradient krona::mpi
     PRIVATE krona::warnings krona::toml_config)
 
-krona_interface(transport_scalar_diffusion krona::transport_diffusion krona::mesh_device krona::boundary_scalar krona::gradient krona::mpi)
-krona_interface(transport_scalar_convection krona::mesh_device krona::boundary_scalar krona::reconstruction_mesh krona::fields krona::mpi)
+krona_interface(transport_scalar_diffusion krona::transport_diffusion krona::mesh_device krona::boundary_scalar krona::gradient krona::mpi krona::diagnostics)
+krona_interface(transport_scalar_convection krona::mesh_device krona::boundary_scalar krona::reconstruction_mesh krona::fields krona::mpi krona::diagnostics)
 krona_interface(transport_scalar krona::transport_scalar_config krona::transport_scalar_diffusion
                 krona::transport_scalar_convection krona::transport_transient
                 krona::mesh_device krona::fields krona::boundary_scalar krona::halo krona::mpi)
@@ -802,12 +802,12 @@ krona_interface(transport_scalar krona::transport_scalar_config krona::transport
     #========================= 
     #=== VISCOUS TRANSPORT ===
     #=========================
-krona_interface(transport_viscous krona::viscous krona::boundary_physical krona::flow krona::transport_properties)
+krona_interface(transport_viscous krona::viscous krona::boundary_physical krona::flow krona::transport_properties krona::diagnostics)
 
     #=======================
     #=== TRANSPORT EULER ===
     #=======================
-krona_interface(transport_euler krona::boundary_physical krona::flow krona::riemann krona::reconstruction_mesh)
+krona_interface(transport_euler krona::boundary_physical krona::flow krona::riemann krona::reconstruction_mesh krona::diagnostics)
 
     #================================
     #=== COMPRESSIBLE FLOW CONFIG ===

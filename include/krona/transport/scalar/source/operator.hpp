@@ -38,7 +38,7 @@ public:
     void add_async(Output output, AssemblyStatus<Exec>& status, Source source = {}) const {
         detail::validate_output<Exec>(output, owned_);
         detail::validate_source<Exec>(source, owned_);
-        const auto flags = status.device_flags(exec_);
+        const auto flags = status.template device_flags<DiagnosticGroup>(exec_);
         using Policy = Kokkos::RangePolicy<Exec, Kokkos::IndexType<std::size_t>>;
         mpi::guarded([&] {
             Kokkos::parallel_for("transport/add_source", Policy(exec_, 0, owned_),

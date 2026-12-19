@@ -91,7 +91,7 @@ void Solver<Exec, Real, Properties, EOS, Storage>::finish_iteration(const Bounda
         assemble_jacobian(boundary, step);
     }
     if (temporal_status_.pending()) temporal_status_.check();
-    result.euler = status_.check();
+    result.euler = eu::assembly_report(status_.check());
     if (viscous_status_) viscous_status_->check();
     if (update) {
         matrix_.commit();
