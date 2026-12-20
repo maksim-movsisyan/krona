@@ -301,12 +301,20 @@ class Manager {
     condition_type unlabelled_ = std::monostate{}; ///< Shared binding for unlabelled boundary faces.
     bool finalized_ = false, needs_law_ = false;   ///< Finalization state and cached flux-law requirement.
 
+    /// @brief Checks host metadata for a condition or provider against its local patch range.
+    /// @tparam C Built-in, profiled or custom condition type.
+    /// @param c Condition to validate.
+    /// @param range Local face interval receiving the condition.
     template<class C> static void validate_metadata(const C& c, PatchRange range) {
         profile::validate<Exec>(c, range);
     }
+
+    /// @brief Fails on the host if finalize() has not passed since the last binding change.
     void require_finalized() const {
         mpi::require(finalized_, "Physical boundary: call finalize() after assigning conditions");
     }
+
+    /// @brief Checks that every labelled patch and any required unlabelled group has a bound condition.
     void require_complete() const {
         for (const auto& c : conditions_)
             mpi::require(!std::holds_alternative<std::monostate>(c),
@@ -314,6 +322,12 @@ class Manager {
         mpi::require(!catalog().needs_unlabelled() || !std::holds_alternative<std::monostate>(unlabelled_),
                      "Physical boundary: unlabelled faces need an explicit condition");
     }
+
+    /// @brief Calls visitor with the concrete condition when the patch has local faces.
+    /// @tparam Visitor Host callable accepting (PatchRange, condition).
+    /// @param range Local face interval for this patch.
+    /// @param condition Stored variant holding the patch condition.
+    /// @param visitor Visitor supplied to for_each_patch().
     template<class Visitor>
     static void visit(PatchRange range, const condition_type& condition, Visitor& visitor) {
         if (range.empty())
@@ -325,29 +339,52 @@ class Manager {
             },
             condition);
     }
+
+    /// @brief Runs optional host validation on a scalar correction or its gradient storage.
+    /// @tparam C Scalar correction policy.
+    /// @param c Correction checked against the owned-cell count.
     template<class C> void validate_correction(const C& c) const {
         if constexpr (requires { c.gradients.template validate<Exec>(layout_->owned_cells()); })
             c.gradients.template validate<Exec>(layout_->owned_cells());
         else if constexpr (requires { c.template validate<Exec>(layout_->owned_cells()); })
             c.template validate<Exec>(layout_->owned_cells());
     }
+
+    /// @brief Validates each component of a Cartesian vector correction.
+    /// @tparam X Correction policy for the x velocity component.
+    /// @tparam Y Correction policy for the y velocity component.
+    /// @tparam Z Correction policy for the z velocity component.
+    /// @param c Vector correction whose three components are checked.
     template<class X, class Y, class Z> void validate_correction(const VectorCorrection<X, Y, Z>& c) const {
         validate_correction(c.x);
         validate_correction(c.y);
         validate_correction(c.z);
     }
+
+    /// @brief Ensures the manager is finalized, a flux law is supplied when needed, and corrections are valid.
+    /// @tparam Law Flux-to-gradient law passed to the launch.
+    /// @tparam C Corrections bundle passed to the launch.
+    /// @param correction Corrections checked against the owned-cell count.
     template<class Law, class C> void validate_inputs(const C& correction) const {
         require_finalized();
         if constexpr (!scalar::FluxLaw<Law, Real>)
             mpi::require(!needs_law_, "Physical boundary: heat-flux wall requires an explicit flux law");
         validate_corrections(correction);
     }
+
+    /// @brief Runs optional host metadata validation on an interior-state reader.
+    /// @tparam Reader Device-callable reader with an optional validate<Exec>(owned_count) method.
+    /// @param reader Reader checked against the owned-cell count.
     template<class Reader> void validate_reader(const Reader& reader) const {
         mpi::guarded([&] {
             if constexpr (requires { reader.template validate<Exec>(layout_->owned_cells()); })
                 reader.template validate<Exec>(layout_->owned_cells());
         });
     }
+
+    /// @brief Validates pressure, velocity and (for thermal models) temperature corrections.
+    /// @tparam C Corrections bundle exposing pressure, velocity and optional temperature members.
+    /// @param correction Corrections checked against the owned-cell count.
     template<class C> void validate_corrections(const C& correction) const {
         mpi::guarded([&] {
             validate_correction(correction.pressure);
@@ -356,6 +393,7 @@ class Manager {
                 validate_correction(correction.temperature);
         });
     }
+
     /// @brief Launches one evaluator per boundary face after the inputs have been checked.
     /// @tparam Exterior True for exterior states, false for physical face values.
     /// @tparam Sink Device callable that consumes each successful result.
