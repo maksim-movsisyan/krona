@@ -72,9 +72,9 @@ public:
     /// @return Owned cell count on this rank.
     [[nodiscard]] std::size_t owned_cells() const noexcept { return owned_; }
 private:
-    PatchCatalog catalog_;                 ///< Host patch names and local face ranges.
-    Exec exec_;                            ///< Execution instance shared with boundary managers.
-    GeometryView<memory_space> geometry_;  ///< Borrowed mesh geometry validated on this rank.
+    PatchCatalog catalog_;                      ///< Host patch names and local face ranges.
+    Exec exec_;                                 ///< Execution instance shared with boundary managers.
+    GeometryView<memory_space> geometry_;       ///< Borrowed mesh geometry validated on this rank.
     std::size_t required_size_ = 0, owned_ = 0; ///< Extended field extent and owned cell count.
 };
 
