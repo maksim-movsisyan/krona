@@ -33,6 +33,7 @@ template<class C> inline constexpr bool is_profiled = ConditionType<std::remove_
 /// @tparam Condition Exact numeric type returned by the provider.
 /// @tparam Provider Device-callable object supplying the condition.
 /// @param provider Provider to store in the wrapper.
+/// @return Profiled<Condition, Provider> wrapping provider.
 template<class Condition, class Provider>
 [[nodiscard]] KOKKOS_INLINE_FUNCTION auto profiled(Provider provider)
 { return Profiled<Condition, Provider>{provider}; }
@@ -42,6 +43,7 @@ template<class Condition, class Provider>
 /// @tparam Context Face context accepted by the provider.
 /// @param condition Condition assigned to the patch.
 /// @param context Face and time to evaluate.
+/// @return Numeric condition snapshot for this face and time.
 template<class C, class Context>
 KOKKOS_INLINE_FUNCTION auto sample_condition(const C& condition, const Context& context) {
     if constexpr (is_profiled<C>) {
@@ -56,6 +58,7 @@ KOKKOS_INLINE_FUNCTION auto sample_condition(const C& condition, const Context& 
 /// @tparam Context Face context accepted by the velocity provider.
 /// @param condition Wall condition assigned to the patch.
 /// @param context Face and time to evaluate.
+/// @return Sampled Cartesian wall velocity.
 template<class C,class Context>
 KOKKOS_INLINE_FUNCTION auto sample_wall_velocity(const C& condition,const Context& context) {
     if constexpr (is_profiled<C> && requires { condition.parameters.wall_velocity(context); })
@@ -234,6 +237,10 @@ template<class R=ComputeReal, class P, class T, class M, class D>
 { return profiled<SupersonicInlet<R>>(detail::StaticFlowParameters<R,SupersonicInlet,P,T,Vector<R>,M,D>{pressure,temperature,{},mach,direction}); }
 
 /// @brief Builds a far-field condition from ambient static pressure, temperature and Cartesian velocity.
+/// @param pressure Supplies ambient absolute static pressure.
+/// @param temperature Supplies ambient absolute static temperature.
+/// @param velocity Supplies ambient Cartesian velocity.
+/// @return Profiled FarField<R> condition.
 template<class R=ComputeReal, class P, class T, class V>
 [[nodiscard]] KOKKOS_INLINE_FUNCTION auto far_field(P pressure, T temperature, V velocity) {
     return profiled<FarField<R>>(
@@ -241,6 +248,11 @@ template<class R=ComputeReal, class P, class T, class V>
 }
 
 /// @brief Builds a far-field condition with ambient velocity set by Mach number and direction.
+/// @param pressure Supplies ambient absolute static pressure.
+/// @param temperature Supplies ambient absolute static temperature.
+/// @param mach Supplies positive ambient Mach number.
+/// @param direction Supplies ambient flow direction.
+/// @return Profiled FarField<R> condition.
 template<class R=ComputeReal, class P, class T, class M, class D>
 [[nodiscard]] KOKKOS_INLINE_FUNCTION auto far_field_mach(P pressure, T temperature, M mach, D direction) {
     return profiled<FarField<R>>(

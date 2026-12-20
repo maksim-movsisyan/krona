@@ -163,6 +163,7 @@ class Manager {
         });
     }
     /// @brief Reports whether the current patch bindings have passed finalize().
+    /// @return True if finalize() succeeded after the latest binding change.
     [[nodiscard]] bool finalized() const noexcept {
         return finalized_;
     }
@@ -263,36 +264,42 @@ class Manager {
     }
 
     /// @brief Returns the model used by direct kernel consumers such as the Euler operator.
+    /// @return Read-only reference to the stored flow model.
     [[nodiscard]] const Model& model() const noexcept {
         return model_;
     }
     /// @brief Returns the execution instance on which this manager submits work.
+    /// @return Read-only reference to the layout's execution instance.
     [[nodiscard]] const Exec& execution_space() const noexcept {
         return layout_->execution_space_instance();
     }
     /// @brief Returns the layout's host patch catalog.
+    /// @return Read-only reference to the PatchCatalog.
     [[nodiscard]] const PatchCatalog& catalog() const noexcept {
         return layout_->catalog();
     }
     /// @brief Returns the borrowed geometry used to build face contexts.
+    /// @return GeometryView borrowing mesh arrays in memory_space.
     [[nodiscard]] GeometryView<memory_space> geometry_view() const noexcept {
         return layout_->geometry_view();
     }
     /// @brief Returns the count of owned cells, MPI ghosts and physical face slots.
+    /// @return Minimum extent required for extended primitive fields.
     [[nodiscard]] std::size_t required_field_size() const noexcept {
         return layout_->required_field_size();
     }
     /// @brief Returns the layout shared with any scalar or physical managers on this mesh.
+    /// @return Read-only reference to the borrowed BoundaryLayout.
     [[nodiscard]] const layout_type& layout() const noexcept {
         return *layout_;
     }
 
   private:
-    const layout_type* layout_;
-    Model model_;
-    std::vector<condition_type> conditions_;
-    condition_type unlabelled_ = std::monostate{};
-    bool finalized_ = false, needs_law_ = false;
+    const layout_type* layout_;                    ///< Shared layout borrowed from the caller.
+    Model model_;                                  ///< Flow model owned by this manager.
+    std::vector<condition_type> conditions_;       ///< Labelled conditions indexed by patch ID.
+    condition_type unlabelled_ = std::monostate{}; ///< Shared binding for unlabelled boundary faces.
+    bool finalized_ = false, needs_law_ = false;   ///< Finalization state and cached flux-law requirement.
 
     template<class C> static void validate_metadata(const C& c, PatchRange range) {
         profile::validate<Exec>(c, range);
