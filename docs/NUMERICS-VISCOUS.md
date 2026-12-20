@@ -33,7 +33,7 @@ $$\tau = \mu\left[\nabla\mathbf{u} + (\nabla\mathbf{u})^T - \tfrac{2}{3}\theta I
 - **Bulk viscosity:** `bulk = 0` (default) is Stokes' hypothesis, not incompressibility. Do not pass the alternative second viscosity $\zeta - \frac{2}{3}\mu$ as `bulk`.
 - **Pressure** is excluded from `SymmetricStress` (it belongs to the inviscid flux).
 - **Signs:** `traction` is $\tau\mathbf{n}$ (**not** the outward diffusive momentum flux, which is $-\tau\mathbf{n}$). Positive $q_n$ removes heat from the cell.
-- **Units:** consistent dimensional or nondimensional inputs (no conversion). In SI: stress/traction `Pa`, $\mu$/$\zeta$ `Pa·s`, $\lambda$ `W/(m·K)`, heat/energy flux density `W/m²`, dissipation `W/m³`.
+- **Units:** consistent dimensional or nondimensional inputs (no conversion). In SI: stress/traction `Pa`, $\mu$ / $\zeta$ `Pa·s`, $\lambda$ `W/(m·K)`, heat/energy flux density `W/m²`, dissipation `W/m³`.
 
 ## 2. Inputs and velocity-gradient layout
 
