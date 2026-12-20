@@ -49,8 +49,6 @@ Solver<Exec, Real, Properties, EOS, Storage>::Solver(
         gradient_.emplace(mesh_, connectivity_, geometry, options_.gradient, exec_);
         mpi::require(field_.size() >= gradient_->required_input_size(), "Flow: missing primitive boundary slots");
     }
-    if (options_.needs_boundary_samples())
-        boundary_status_.emplace(exec_);
 
     if (options_.reconstruction.method == ct::ReconstructionMethod::Quadratic)
         quadratic_.emplace(host, exec_);

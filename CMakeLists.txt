@@ -760,7 +760,7 @@ add_library(krona::boundary_scalar ALIAS krona_boundary_scalar)
 target_compile_features(krona_boundary_scalar PUBLIC cxx_std_20)
 krona_public_headers(krona_boundary_scalar PUBLIC)
 target_link_libraries(krona_boundary_scalar
-    PUBLIC krona::mesh_device krona::fields krona::mpi krona::gradient krona::math krona::boundary_config_io
+    PUBLIC krona::mesh_device krona::fields krona::mpi krona::gradient krona::math krona::boundary_config_io krona::diagnostics
     PRIVATE krona::warnings krona::toml_config)
 
     
@@ -772,7 +772,7 @@ add_library(krona::boundary_physical ALIAS krona_boundary_physical)
 target_compile_features(krona_boundary_physical PUBLIC cxx_std_20)
 krona_public_headers(krona_boundary_physical PUBLIC)
 target_link_libraries(krona_boundary_physical
-    PUBLIC krona::boundary_scalar krona::gradient krona::math krona::flow
+    PUBLIC krona::boundary_scalar krona::gradient krona::math krona::flow krona::diagnostics
     PRIVATE krona::warnings krona::toml_config)
 
 

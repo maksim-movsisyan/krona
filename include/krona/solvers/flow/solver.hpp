@@ -1,6 +1,6 @@
 #pragma once
 
-#include <krona/boundary/physical/status.hpp>
+#include <krona/boundary/physical/diagnostic_group.hpp>
 #include <krona/diagnostics/status.hpp>
 #include <krona/fields/field_storage.hpp>
 #include <krona/fields/pack.hpp>
@@ -182,13 +182,15 @@ private:
     linalg::Vector<SolverReal, Exec> rhs_, increment_;
     linalg::Solver<Matrix> linear_;                             ///< Borrows matrix_.
     fields::FieldStorage<AccumulationReal, 5, Exec> residual_;
-    diagnostics::Status<Exec, tt::DiagnosticGroup, eu::DiagnosticGroup, vi::DiagnosticGroup> status_; ///< Checks residual and Jacobian assembly.
+    diagnostics::Status<Exec, ph::DiagnosticGroup, 
+                              tt::DiagnosticGroup, 
+                              eu::DiagnosticGroup, 
+                              vi::DiagnosticGroup> status_;     ///< Checks boundary preparation and transport assembly.
     tt::TransientOperator<Exec, TemporalReal, 5> temporal_;     ///< Integrated time contributions on owned cells.
     std::optional<History> history_;                            ///< Allocated only for transient runs.
     double initial_time_ = 0;                                   ///< Starting time of this run, including a restart offset.
     double time_ = 0;                                           ///< Time at the last accepted layer.
     std::uint64_t steps_ = 0;                                   ///< Physical steps accepted in this run.
-    std::optional<ph::Status<Exec>> boundary_status_;
     std::optional<gr::GradientOperator<Exec>> gradient_;
     std::optional<GradientPack> gradients_;
     std::optional<FactorStorage> factors_;

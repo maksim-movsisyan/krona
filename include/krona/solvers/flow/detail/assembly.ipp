@@ -82,13 +82,13 @@ void Solver<Exec, Real, Properties, EOS, Storage>::assemble_residual(const Bound
     field_halo_.exchange();
     if (gradient_)
         detail::prepare_gradients(boundary, detail::primitive_views(field_), *gradient_, field_,
-                                  *gradients_, properties_, options_.viscous_enabled, *boundary_status_, step.time);
+                                  *gradients_, properties_, options_.viscous_enabled, status_, step.time);
     else if (factors_) {
         // The limiter uses the physical-face samples even when the quadratic fit uses only cell values.
-        boundary_status_->begin_async();
-        boundary.apply_async(detail::primitive_views(field_), *boundary_status_, boundary::scalar::NoFluxLaw{},
+        status_.begin_async();
+        boundary.apply_async(detail::primitive_views(field_), status_, boundary::scalar::NoFluxLaw{},
                              ph::Corrections<>{}, step.time);
-        boundary_status_->check();
+        status_.check();
     }
     if (quadratic_) quadratic_->fit_async(exec_, field_);
     if (timer.active() && (gradient_ || quadratic_)) exec_.fence("Flow: field preparation complete");
