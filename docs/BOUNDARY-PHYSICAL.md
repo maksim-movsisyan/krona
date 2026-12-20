@@ -411,7 +411,7 @@ type = "SYMMETRY"
 
 Rules:
 - Every labelled mesh patch must appear exactly once with matching `patch_id` and exact `name`. With no labelled patches, write `boundary_condition = []`.
-- The `[unlabelled]` table is **always required** in the file; `type` (and its parameters) are optional unless the mesh has unlabelled boundary faces.
+- The `[unlabelled]` table is optional unless the mesh has unlabelled boundary faces.
 - Supported types: `SYMMETRY`, `SLIP_WALL`, `ADIABATIC_WALL`, `ISOTHERMAL_WALL`, `HEAT_FLUX_WALL`, `VELOCITY_INLET`, `TOTAL_CONDITIONS_INLET`, `PRESSURE_OUTLET`, `SUPERSONIC_INLET`, `SUPERSONIC_OUTLET`, `FAR_FIELD`.
 - Canonical keys: `pressure`, `temperature`, `velocity`, `flux`, `total_pressure`, `total_temperature`, `mach`, `direction`, `allow_choking`, `allow_subsonic`.
 - For `SUPERSONIC_INLET` and `FAR_FIELD`, supply either `velocity` (use `[0.0, 0.0, 0.0]` for quiescent flow) **or** positive `mach` with `direction`.
