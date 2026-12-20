@@ -16,9 +16,9 @@ class StencilData {
     template <class T>
     using Array = Kokkos::View<const T*, Space, Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
 
-    Array<LocalIndex> owners_, neighbours_;                      ///< Face owner and neighbour cell IDs.
+    Array<LocalIndex> owners_, neighbours_;                          ///< Face owner and neighbour cell IDs.
     Array<GeometryReal> cx_, cy_, cz_, fx_, fy_, fz_, nx_, ny_, nz_; ///< Cell/face centroids and outward unit normals.
-    std::size_t owned_, cells_, inner_, faces_;                  ///< Owned cell, total cell, inner face and total face counts.
+    std::size_t owned_, cells_, inner_, faces_;                      ///< Owned cell, total cell, inner face and total face counts.
 
 public:
     using memory_space = Space;
