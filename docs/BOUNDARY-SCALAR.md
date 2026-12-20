@@ -260,7 +260,7 @@ type = "ZERO_GRADIENT"
 
 - Supported types: `FIXED_VALUE` (`value`), `NORMAL_GRADIENT` (`gradient`), `ZERO_GRADIENT` (no extra key), `FIXED_FLUX` (`flux`).
 - Every labelled mesh patch must appear once with matching `patch_id` and exact `name`. If there are no labelled patches, write `boundary_condition = []`.
-- The `[unlabelled]` and `[unlabelled.scalar]` tables are always required in the TOML file; the `[unlabelled.scalar.<field>]` entry inside them is optional unless the mesh has unlabelled boundary faces.
+- `[unlabelled]`, `[unlabelled.scalar]`, and `[unlabelled.scalar.<field>]` are optional unless the mesh has unlabelled boundary faces.
 - For numeric-only configs, use `Manager(layout, config)` or `configure(config)`, then `finalize()`.
 
 ### CSV profiles
