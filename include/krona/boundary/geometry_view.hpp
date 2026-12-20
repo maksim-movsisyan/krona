@@ -16,16 +16,13 @@ struct GeometryView {
     using IndexArray = mesh::device::detail::MeshArray<LocalIndex, Space, false>;
     using RealArray = mesh::device::detail::MeshArray<GeometryReal, Space, false>;
 
-    LocalIndex n_cells = 0;       ///< Owned and MPI ghost cells before the boundary slots in an extended field.
-    LocalIndex n_inner_faces = 0; ///< First boundary face ID when faces are grouped.
-    IndexArray face_owner;        ///< Adjacent owned cell indexed by local face ID.
+    LocalIndex n_cells = 0;                              ///< Owned and MPI ghost cells before the boundary slots in an extended field.
+    LocalIndex n_inner_faces = 0;                        ///< First boundary face ID when faces are grouped.
+    IndexArray face_owner;                               ///< Adjacent owned cell indexed by local face ID.
 
-    // Centroid arrays use local cell IDs for cells and local face IDs for faces.
-    RealArray cell_x, cell_y, cell_z;
-    RealArray face_x, face_y, face_z;
-
-    // Outward unit normal components and area indexed by local face ID.
-    RealArray normal_x, normal_y, normal_z, face_area;
+    RealArray cell_x, cell_y, cell_z;                    /// Cell centroid arrays use local cell IDs
+    RealArray face_x, face_y, face_z;                    /// Face centroid arrays use local face IDs
+    RealArray normal_x, normal_y, normal_z, face_area;   /// Outward unit normal components and area indexed by local face ID.
 
     /// @brief Reads the face geometry and computes the normal distance and tangential offset.
     /// @tparam Real Floating-point type of the context and geometric calculations.
