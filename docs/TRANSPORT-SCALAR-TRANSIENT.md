@@ -146,7 +146,7 @@ using Space = typename Exec::memory_space;
 const auto owned = static_cast<std::size_t>(m.sizes.n_own);
 tt::TransientOperator<Exec, Real> temporal(owned, exec);
 ts::SourceOperator<Exec, Real> sources(m, exec);
-ts::AssemblyStatus<Exec> status(exec);
+diagnostics::Status<Exec, ts::DiagnosticGroup, tt::DiagnosticGroup> status(exec);
 const auto mass = tt::CellMass{m.geometry.cell_volume}; // rho = 1; static volumes.
 
 Kokkos::View<StorageReal*, Space> q_new("candidate", owned);
@@ -278,9 +278,7 @@ Coefficients are calculated in computation `Real`, then converted to the output 
 
 Use one `begin_async()` → contributions → `check()` batch on the same execution instance. Each rank checks its own flags. An error detected by any rank aborts the MPI job through `mpi::require`. All ranks, including empty ranks, call the collective solve in the same order. Host validation catches incompatible views or invalid coefficient conversion. Kernel flags report invalid masses, nonfinite time-layer values, invalid diagonal positions and nonfinite or unrepresentable additions. Flags persist across contributions, and some entries may already have been updated when an error is detected. Call `check()` explicitly to validate a batch. The destructor only waits for pending work.
 
-`transient::AssemblyStatus` is a [diagnostic status](DIAGNOSTICS.md) with the temporal group. The operator can also use a shared status containing `transient::DiagnosticGroup`. The scalar status registers both the scalar and temporal groups, so the solver checks both in one batch. History stores descriptors by value. Managed views retain allocations and unmanaged views and packs borrow them. Keep accepted field and multiplier data alive until all queued consumers finish.
-Use `AcceptedHistory` or preserve your own snapshots to keep the data
-from each accepted step. The caller controls acceptance and field
-publication when using the low-level operator.
+`transient::AssemblyStatus` is a [diagnostic status](DIAGNOSTICS.md) with the temporal group. The operator can also use a shared status containing `transient::DiagnosticGroup`. The scalar solver registers both groups in one status so it can check spatial and temporal contributions together. History stores descriptors by value. Managed views retain allocations and unmanaged views and packs borrow them. Keep accepted field and multiplier data alive until all queued consumers finish.
+Use `AcceptedHistory` or preserve your own snapshots to keep the data from each accepted step. The caller controls acceptance and field publication when using the low-level operator.
 
 Keep producers and consumers ordered on the operator's execution instance; synchronize other execution instances/external MPI before use. Reuse the operator across steps while the owned count and ordering stay compatible. Any mesh/history remapping, time-step acceptance, nonlinear iterations and field publication belong to the application.

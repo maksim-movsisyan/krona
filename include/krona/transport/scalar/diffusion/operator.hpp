@@ -35,13 +35,14 @@ public:
     /// @tparam Target Writable scalar matrix or system slice with its row and face entry maps.
     /// @tparam Boundary Scalar boundary manager for the same local mesh.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param target Initialized coefficients and right-hand side to increment, with matching entry maps.
     /// @param boundary Conditions for the local physical boundary patches.
     /// @param status Open assembly batch on the plan's execution instance.
     /// @param law Isotropic diffusion law supplying face coefficients and fluxes.
     /// @param time Physical evaluation time passed to the providers.
-    template<class Target, class Boundary, class Coefficient = UniformCoefficient<Real>>
-    void add_system_async(Target target, const Boundary& boundary, AssemblyStatus<Exec>& status,
+    template<class Target, class Boundary, class Coefficient = UniformCoefficient<Real>, class Status>
+    void add_system_async(Target target, const Boundary& boundary, Status& status,
         IsotropicDiffusion<Coefficient> law = {}, Real time = 0) const
     { add_system_async(target, boundary, status, law, numerics::gradient::NoCorrection{}, time); }
 
@@ -50,14 +51,16 @@ public:
     /// @tparam Boundary Scalar boundary manager for the same mesh.
     /// @tparam Coefficient Face coefficient provider stored by the diffusion law.
     /// @tparam Correction Policy projecting cell gradients, or NoCorrection.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param target Matrix entries and RHS to increment.
     /// @param boundary Conditions for the physical faces.
     /// @param status Open diagnostic batch on the plan's execution instance.
     /// @param law Isotropic relation between the normal gradient and flux.
     /// @param correction Provider of the explicit corrections. Its gradients must include current ghosts.
     /// @param time Evaluation time passed to the face providers.
-    template<class Target, class Boundary, class Coefficient, class Correction> requires (!std::is_arithmetic_v<Correction>)
-    void add_system_async(Target target, const Boundary& boundary, AssemblyStatus<Exec>& status,
+    template<class Target, class Boundary, class Coefficient, class Correction, class Status>
+        requires (!std::is_arithmetic_v<Correction>)
+    void add_system_async(Target target, const Boundary& boundary, Status& status,
                           IsotropicDiffusion<Coefficient> law, Correction correction, Real time = 0) const {
         assemble_system<true>(target, boundary, status, law, correction, time);
     }
@@ -66,14 +69,15 @@ public:
     /// @tparam Target Writable scalar matrix or system slice with its row and face entry maps.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
     /// @tparam Correction Policy supplying an explicit gradient correction.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param faces Half-open local face interval. The default covers all inner faces.
     /// @param target Writable system slice with the full entry map.
     /// @param status Open batch using the plan's execution instance.
     /// @param law Coefficient provider for the selected faces.
     /// @param correction Optional gradient projection. All data read by the selected faces must be ready.
     /// @param time Evaluation time passed to the providers.
-    template<class Target, class Coefficient = UniformCoefficient<Real>, class Correction = numerics::gradient::NoCorrection>
-    void add_inner_system_async(Target target, AssemblyStatus<Exec>& status, FaceRange faces = {},
+    template<class Target, class Coefficient = UniformCoefficient<Real>, class Correction = numerics::gradient::NoCorrection, class Status>
+    void add_inner_system_async(Target target, Status& status, FaceRange faces = {},
                                 IsotropicDiffusion<Coefficient> law = {}, Correction correction = {}, Real time = 0) const {
         assemble_inner_system<true>(target, status, faces, law, correction, time);
     }
@@ -84,6 +88,7 @@ public:
     /// @tparam Boundary Scalar boundary manager for the same local mesh.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
     /// @tparam Correction Policy supplying an explicit gradient correction.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param target Initialized coefficients and right-hand side to increment, with matching entry maps.
     /// @param boundary Conditions for the local physical boundary patches.
     /// @param status Open assembly batch on the plan's execution instance.
@@ -91,8 +96,8 @@ public:
     /// @param correction Explicit gradient correction; keep all fields used by it current.
     /// @param time Physical evaluation time passed to the providers.
     template<class Target, class Boundary, class Coefficient = UniformCoefficient<Real>,
-        class Correction = numerics::gradient::NoCorrection>
-    void add_boundary_system_async(Target target, const Boundary& boundary, AssemblyStatus<Exec>& status,
+        class Correction = numerics::gradient::NoCorrection, class Status>
+    void add_boundary_system_async(Target target, const Boundary& boundary, Status& status,
                                    IsotropicDiffusion<Coefficient> law = {}, Correction correction = {}, Real time = 0) const {
         assemble_boundary_system<true>(target, boundary, status, law, correction, time);
     }
@@ -101,13 +106,14 @@ public:
     /// @tparam Target Writable scalar matrix slice with its row and face entry maps.
     /// @tparam Boundary Scalar boundary manager for the same local mesh.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param target Initialized matrix coefficients to increment, with their matching entry maps.
     /// @param boundary Conditions for the local physical boundary patches.
     /// @param status Open assembly batch on the plan's execution instance.
     /// @param law Isotropic diffusion law supplying face coefficients and fluxes.
     /// @param time Physical evaluation time passed to the providers.
-    template<class Target, class Boundary, class Coefficient = UniformCoefficient<Real>>
-    void add_jacobian_async(Target target, const Boundary& boundary, AssemblyStatus<Exec>& status,
+    template<class Target, class Boundary, class Coefficient = UniformCoefficient<Real>, class Status>
+    void add_jacobian_async(Target target, const Boundary& boundary, Status& status,
                             IsotropicDiffusion<Coefficient> law = {}, Real time = 0) const {
         add_jacobian_async(target, boundary, status, law, numerics::gradient::NoCorrection{}, time);
     }
@@ -118,14 +124,16 @@ public:
     /// @tparam Boundary Scalar boundary manager for the same local mesh.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
     /// @tparam Correction Policy supplying an explicit gradient correction.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param target Initialized matrix coefficients to increment, with their matching entry maps.
     /// @param boundary Conditions for the local physical boundary patches.
     /// @param status Open assembly batch on the plan's execution instance.
     /// @param law Isotropic diffusion law supplying face coefficients and fluxes.
     /// @param correction Explicit gradient correction; keep all fields used by it current.
     /// @param time Physical evaluation time passed to the providers.
-    template<class Target, class Boundary, class Coefficient, class Correction> requires (!std::is_arithmetic_v<Correction>)
-    void add_jacobian_async(Target target, const Boundary& boundary, AssemblyStatus<Exec>& status,
+    template<class Target, class Boundary, class Coefficient, class Correction, class Status>
+        requires (!std::is_arithmetic_v<Correction>)
+    void add_jacobian_async(Target target, const Boundary& boundary, Status& status,
                           IsotropicDiffusion<Coefficient> law, Correction correction, Real time = 0) const {
         assemble_system<false>(target, boundary, status, law, correction, time);
     }
@@ -133,13 +141,14 @@ public:
     /// @brief Adds only matrix coefficients from a selected inner-face range.
     /// @tparam Target Writable scalar matrix slice with its row and face entry maps.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param target Initialized matrix coefficients to increment, with their matching entry maps.
     /// @param status Open assembly batch on the plan's execution instance.
     /// @param faces Half-open local inner-face interval. An end of -1 selects through the last inner face at public entry points.
     /// @param law Isotropic diffusion law supplying face coefficients and fluxes.
     /// @param time Physical evaluation time passed to the providers.
-    template<class Target, class Coefficient = UniformCoefficient<Real>>
-    void add_inner_jacobian_async(Target target, AssemblyStatus<Exec>& status, FaceRange faces = {},
+    template<class Target, class Coefficient = UniformCoefficient<Real>, class Status>
+    void add_inner_jacobian_async(Target target, Status& status, FaceRange faces = {},
                                 IsotropicDiffusion<Coefficient> law = {}, Real time = 0) const {
         assemble_inner_system<false>(target, status, faces, law, numerics::gradient::NoCorrection{}, time);
     }
@@ -150,6 +159,7 @@ public:
     /// @tparam Boundary Scalar boundary manager for the same local mesh.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
     /// @tparam Correction Policy supplying an explicit gradient correction.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param target Initialized matrix coefficients to increment, with their matching entry maps.
     /// @param boundary Conditions for the local physical boundary patches.
     /// @param status Open assembly batch on the plan's execution instance.
@@ -157,8 +167,8 @@ public:
     /// @param correction Explicit gradient correction; keep all fields used by it current.
     /// @param time Physical evaluation time passed to the providers.
     template<class Target, class Boundary, class Coefficient = UniformCoefficient<Real>,
-        class Correction = numerics::gradient::NoCorrection>
-    void add_boundary_jacobian_async(Target target, const Boundary& boundary, AssemblyStatus<Exec>& status,
+        class Correction = numerics::gradient::NoCorrection, class Status>
+    void add_boundary_jacobian_async(Target target, const Boundary& boundary, Status& status,
                                    IsotropicDiffusion<Coefficient> law = {}, Correction correction = {}, Real time = 0) const {
         assemble_boundary_system<false>(target, boundary, status, law, correction, time);
     }
@@ -169,14 +179,15 @@ public:
     /// @tparam Output Writable rank-one output in owned-cell order.
     /// @tparam Boundary Scalar boundary manager for the same local mesh.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param field Candidate cell-centred values in local mesh order.
     /// @param output Initialized owned-cell residual to increment.
     /// @param boundary Conditions for the local physical boundary patches.
     /// @param status Open assembly batch on the plan's execution instance.
     /// @param law Isotropic diffusion law supplying face coefficients and fluxes.
     /// @param time Physical evaluation time passed to the providers.
-    template<class Field, class Output, class Boundary, class Coefficient = UniformCoefficient<Real>>
-    void add_residual_async(Field field, Output output, const Boundary& boundary, AssemblyStatus<Exec>& status,
+    template<class Field, class Output, class Boundary, class Coefficient = UniformCoefficient<Real>, class Status>
+    void add_residual_async(Field field, Output output, const Boundary& boundary, Status& status,
         IsotropicDiffusion<Coefficient> law = {}, Real time = 0) const
     { add_residual_async(field, output, boundary, status, law, numerics::gradient::NoCorrection{}, time); }
 
@@ -187,6 +198,7 @@ public:
     /// @tparam Boundary Scalar boundary manager for the same mesh.
     /// @tparam Coefficient Face coefficient provider stored by the diffusion law.
     /// @tparam Correction Policy projecting cell gradients, or NoCorrection.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param field Candidate cell-centred values in local mesh order.
     /// @param output Initialized owned-cell residual to increment.
     /// @param boundary Conditions for the local physical boundary patches.
@@ -194,9 +206,9 @@ public:
     /// @param law Isotropic diffusion law supplying face coefficients and fluxes.
     /// @param correction Explicit gradient correction; keep all fields used by it current.
     /// @param time Physical evaluation time passed to the providers.
-    template<class Field, class Output, class Boundary, class Coefficient, class Correction>
+    template<class Field, class Output, class Boundary, class Coefficient, class Correction, class Status>
         requires (!std::is_arithmetic_v<Correction>)
-    void add_residual_async(Field field, Output output, const Boundary& boundary, AssemblyStatus<Exec>& status,
+    void add_residual_async(Field field, Output output, const Boundary& boundary, Status& status,
         IsotropicDiffusion<Coefficient> law, Correction correction, Real time = 0) const {
         mpi::guarded([&] {
             validate_inputs(boundary, law, correction, time);
@@ -212,6 +224,7 @@ public:
     /// @tparam Output Writable rank-one output in owned-cell order.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
     /// @tparam Correction Policy supplying an explicit gradient correction.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param field Local cell view with space for real ghosts. Values read in the selected range must be ready.
     /// @param output Owned residual entries to increment. Keep them disjoint from the inputs.
     /// @param status Open batch using the plan's execution instance.
@@ -220,8 +233,8 @@ public:
     /// @param correction Optional gradient projection. Provide current gradients for all cells it reads.
     /// @param time Evaluation time passed to the providers.
     template<class Field, class Output, class Coefficient = UniformCoefficient<Real>,
-        class Correction = numerics::gradient::NoCorrection>
-    void add_inner_residual_async(Field field, Output output, AssemblyStatus<Exec>& status, FaceRange faces = {},
+        class Correction = numerics::gradient::NoCorrection, class Status>
+    void add_inner_residual_async(Field field, Output output, Status& status, FaceRange faces = {},
         IsotropicDiffusion<Coefficient> law = {}, Correction correction = {}, Real time = 0) const {
         mpi::guarded([&] {
             faces = inner_range(faces);
@@ -240,6 +253,7 @@ public:
     /// @tparam Boundary Scalar boundary manager for the same local mesh.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
     /// @tparam Correction Policy supplying an explicit gradient correction.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param field Candidate cell-centred values in local mesh order.
     /// @param output Initialized owned-cell residual to increment.
     /// @param boundary Conditions for the local physical boundary patches.
@@ -248,8 +262,8 @@ public:
     /// @param correction Explicit gradient correction; keep all fields used by it current.
     /// @param time Physical evaluation time passed to the providers.
     template<class Field, class Output, class Boundary, class Coefficient = UniformCoefficient<Real>,
-        class Correction = numerics::gradient::NoCorrection>
-    void add_boundary_residual_async(Field field, Output output, const Boundary& boundary, AssemblyStatus<Exec>& status,
+        class Correction = numerics::gradient::NoCorrection, class Status>
+    void add_boundary_residual_async(Field field, Output output, const Boundary& boundary, Status& status,
         IsotropicDiffusion<Coefficient> law = {}, Correction correction = {}, Real time = 0) const {
         mpi::guarded([&] {
             validate_inputs(boundary, law, correction, time);
@@ -266,14 +280,15 @@ public:
     /// @tparam Boundary Scalar boundary manager for the same local mesh.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
     /// @tparam Correction Policy supplying an explicit gradient correction.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param output Initialized owned-cell right-hand side to increment.
     /// @param boundary Conditions for the local physical boundary patches.
     /// @param status Open assembly batch on the plan's execution instance.
     /// @param law Isotropic diffusion law supplying face coefficients and fluxes.
     /// @param correction Explicit gradient correction; keep all fields used by it current.
     /// @param time Physical evaluation time passed to the providers.
-    template<class Output, class Boundary, class Coefficient, class Correction>
-    void add_correction_async(Output output, const Boundary& boundary, AssemblyStatus<Exec>& status,
+    template<class Output, class Boundary, class Coefficient, class Correction, class Status>
+    void add_correction_async(Output output, const Boundary& boundary, Status& status,
         IsotropicDiffusion<Coefficient> law, Correction correction, Real time = 0) const {
         mpi::guarded([&] {
             validate_inputs(boundary, law, correction, time);
@@ -288,14 +303,15 @@ public:
     /// @tparam Output Writable rank-one output in owned-cell order.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
     /// @tparam Correction Policy supplying an explicit gradient correction.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param output Owned RHS or residual entries to increment.
     /// @param status Open batch using the plan's execution instance.
     /// @param faces Half-open local face interval. Use {} to select all inner faces.
     /// @param law Coefficient provider matching the frozen base system.
     /// @param correction Gradient projection using current data for the selected faces.
     /// @param time Evaluation time passed to the providers.
-    template<class Output, class Coefficient, class Correction>
-    void add_inner_correction_async(Output output, AssemblyStatus<Exec>& status, FaceRange faces,
+    template<class Output, class Coefficient, class Correction, class Status>
+    void add_inner_correction_async(Output output, Status& status, FaceRange faces,
         IsotropicDiffusion<Coefficient> law, Correction correction, Real time = 0) const {
         mpi::guarded([&] {
             faces = inner_range(faces);
@@ -313,14 +329,15 @@ public:
     /// @tparam Boundary Scalar boundary manager for the same local mesh.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
     /// @tparam Correction Policy supplying an explicit gradient correction.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param output Initialized owned-cell right-hand side to increment.
     /// @param boundary Conditions for the local physical boundary patches.
     /// @param status Open assembly batch on the plan's execution instance.
     /// @param law Isotropic diffusion law supplying face coefficients and fluxes.
     /// @param correction Explicit gradient correction; keep all fields used by it current.
     /// @param time Physical evaluation time passed to the providers.
-    template<class Output, class Boundary, class Coefficient, class Correction>
-    void add_boundary_correction_async(Output output, const Boundary& boundary, AssemblyStatus<Exec>& status,
+    template<class Output, class Boundary, class Coefficient, class Correction, class Status>
+    void add_boundary_correction_async(Output output, const Boundary& boundary, Status& status,
         IsotropicDiffusion<Coefficient> law, Correction correction, Real time = 0) const {
         mpi::guarded([&] {
             validate_inputs(boundary, law, correction, time);
@@ -397,14 +414,16 @@ private:
     /// @tparam Boundary Scalar boundary manager for the same local mesh.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
     /// @tparam Correction Policy supplying an explicit gradient correction.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param target Initialized coefficient storage and the matching entry maps.
     /// @param boundary Conditions for the local physical boundary patches.
     /// @param status Open assembly batch on the plan's execution instance.
     /// @param law Isotropic diffusion law supplying face coefficients and fluxes.
     /// @param correction Explicit gradient correction; keep all fields used by it current.
     /// @param time Physical evaluation time passed to the providers.
-    template<bool AddRhs, class Target, class Boundary, class Coefficient, class Correction> requires (!std::is_arithmetic_v<Correction>)
-    void assemble_system(Target target, const Boundary& boundary, AssemblyStatus<Exec>& status,
+    template<bool AddRhs, class Target, class Boundary, class Coefficient, class Correction, class Status>
+        requires (!std::is_arithmetic_v<Correction>)
+    void assemble_system(Target target, const Boundary& boundary, Status& status,
                           IsotropicDiffusion<Coefficient> law, Correction correction, Real time) const {
         mpi::guarded([&] {
             validate_inputs(boundary, law, correction, time);
@@ -420,14 +439,15 @@ private:
     /// @tparam Target Writable scalar matrix or system slice with its row and face entry maps.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
     /// @tparam Correction Policy supplying an explicit gradient correction.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param target Initialized coefficient storage and the matching entry maps.
     /// @param status Open assembly batch on the plan's execution instance.
     /// @param faces Half-open local inner-face interval. An end of -1 selects through the last inner face at public entry points.
     /// @param law Isotropic diffusion law supplying face coefficients and fluxes.
     /// @param correction Explicit gradient correction; keep all fields used by it current.
     /// @param time Physical evaluation time passed to the providers.
-    template<bool AddRhs, class Target, class Coefficient, class Correction>
-    void assemble_inner_system(Target target, AssemblyStatus<Exec>& status, FaceRange faces,
+    template<bool AddRhs, class Target, class Coefficient, class Correction, class Status>
+    void assemble_inner_system(Target target, Status& status, FaceRange faces,
                                 IsotropicDiffusion<Coefficient> law, Correction correction, Real time) const {
         mpi::guarded([&] {
             faces = inner_range(faces);
@@ -445,6 +465,7 @@ private:
     /// @tparam Boundary Scalar boundary manager for the same local mesh.
     /// @tparam Coefficient Face diffusivity provider stored by the diffusion law.
     /// @tparam Correction Policy supplying an explicit gradient correction.
+    /// @tparam Status Assembly status that includes the scalar diagnostic group.
     /// @param target Initialized coefficient storage and the matching entry maps.
     /// @param boundary Conditions for the local physical boundary patches.
     /// @param status Open assembly batch on the plan's execution instance.
@@ -452,8 +473,8 @@ private:
     /// @param correction Explicit gradient correction; keep all fields used by it current.
     /// @param time Physical evaluation time passed to the providers.
     template<bool AddRhs, class Target, class Boundary, class Coefficient,
-        class Correction>
-    void assemble_boundary_system(Target target, const Boundary& boundary, AssemblyStatus<Exec>& status,
+        class Correction, class Status>
+    void assemble_boundary_system(Target target, const Boundary& boundary, Status& status,
                                    IsotropicDiffusion<Coefficient> law, Correction correction, Real time) const {
         mpi::guarded([&] {
             validate_inputs(boundary, law, correction, time);

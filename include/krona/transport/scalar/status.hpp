@@ -3,14 +3,13 @@
 #include <krona/diagnostics/status.hpp>
 #include <krona/execution/types.hpp>
 #include <krona/transport/scalar/diagnostic_group.hpp>
-#include <krona/transport/transient/diagnostic_group.hpp>
 
 namespace krona::transport::scalar {
 
-/// @brief Status for scalar transport and time assembly.
+/// @brief Status for scalar convection, diffusion and sources.
 /// @tparam Exec Kokkos execution space that runs the kernels.
 template<class Exec = execution::ExecutionSpace>
-using AssemblyStatus = diagnostics::Status<Exec, DiagnosticGroup, transient::DiagnosticGroup>;
+using AssemblyStatus = diagnostics::Status<Exec, DiagnosticGroup>;
 
 /// @brief Reports whether a boundary flux contributes a positive owner coefficient on this rank.
 /// @tparam Groups Groups included in the completed report.

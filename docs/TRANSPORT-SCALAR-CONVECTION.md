@@ -50,7 +50,7 @@ The built-in `make_reconstruction` adapter accepts the point offset and slot. A 
 | `FixedValueInflow` | Default: samples the provider in a scalar `FixedValue`. |
 | `NoReconstruction` | Default: first-order donor-cell values. |
 | `Reconstruction` / `make_reconstruction` | Binds face traces and a value pack, then selects the transported component. |
-| `AssemblyStatus<Exec>` | Uses [shared diagnostics](DIAGNOSTICS.md) to check scalar and temporal contributions in one batch. |
+| `AssemblyStatus<Exec>` | Checks the scalar diagnostic group. A [shared status](DIAGNOSTICS.md) that includes this group also works. |
 
 The `krona::transport_scalar_convection` target needs mesh-device, scalar-boundary, reconstruction, fields and MPI support; it does not depend on Trilinos. The `assembly.hpp` helper accepts caller-supplied matrix, vector and assembly plan objects. Link `krona::linalg` explicitly when using KRONA matrices or solving the assembled system. Convection and diffusion keep separate plans: convection does not need diffusion distances or interpolation metrics.
 

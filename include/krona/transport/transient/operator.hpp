@@ -34,7 +34,7 @@ public:
     /// The device-callable provider returns the positive coefficient for a cell, e.g. V/dtau.
     /// The target carries writable scalar entries or BSR blocks and their diagonal entry map.
     /// @tparam Target Scalar or block matrix view with an owned-cell diagonal map.
-    /// @tparam Status Standalone transient status or combined scalar assembly status.
+    /// @tparam Status Assembly status that includes the transient diagnostic group.
     /// @tparam Coefficient Device-callable provider returning one positive coefficient per owned cell.
     /// @param target Initialized matrix coefficients to increment.
     /// @param status Open diagnostic batch on the operator's execution instance.
@@ -48,7 +48,7 @@ public:
 
     /// @brief Adds only the physical-time diagonal w[0]*m; no state, history or RHS is needed.
     /// @tparam Target Scalar or block matrix view with an owned-cell diagonal map.
-    /// @tparam Status Standalone transient status or combined scalar assembly status.
+    /// @tparam Status Assembly status that includes the transient diagnostic group.
     /// @tparam Weight Floating-point type of the derivative weights.
     /// @tparam N Number of accepted levels in the derivative formula.
     /// @tparam Mass Device-callable provider of the multiplier at the new time.
@@ -70,7 +70,7 @@ public:
     /// @brief Adds w[0]*m to the matrix and the known accepted terms to a separate RHS view or pack.
     /// @tparam Target Scalar or block matrix view with an owned-cell diagonal map.
     /// @tparam Rhs Writable scalar view, field view or component pack for the owned RHS.
-    /// @tparam Status Standalone transient status or combined scalar assembly status.
+    /// @tparam Status Assembly status that includes the transient diagnostic group.
     /// @tparam Weight Floating-point type of the derivative weights.
     /// @tparam N Number of accepted levels in the derivative formula.
     /// @tparam Mass Device-callable provider of the multiplier at the new time.
@@ -100,7 +100,7 @@ public:
 
     /// @brief Convenience overload for scalar assembly slices carrying their RHS.
     /// @tparam Target Scalar system view with matrix coefficients, RHS and a diagonal map.
-    /// @tparam Status Standalone transient status or combined scalar assembly status.
+    /// @tparam Status Assembly status that includes the transient diagnostic group.
     /// @tparam Weight Floating-point type of the derivative weights.
     /// @tparam N Number of accepted levels in the derivative formula.
     /// @tparam Mass Device-callable provider of the multiplier at the new time.
@@ -119,7 +119,7 @@ public:
     /// @brief Adds the negative integrated derivative to an existing residual r = b - A*q.
     /// @tparam Field Readable scalar view, field view or pack of candidate values.
     /// @tparam Output Writable scalar view, field view or pack of residual values.
-    /// @tparam Status Standalone transient status or combined scalar assembly status.
+    /// @tparam Status Assembly status that includes the transient diagnostic group.
     /// @tparam Weight Floating-point type of the derivative weights.
     /// @tparam N Number of accepted levels in the derivative formula.
     /// @tparam Mass Device-callable provider of the multiplier at the new time.

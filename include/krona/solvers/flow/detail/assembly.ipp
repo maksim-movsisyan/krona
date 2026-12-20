@@ -102,17 +102,13 @@ void Solver<Exec, Real, Properties, EOS, Storage>::assemble_residual(const Bound
     else
         add_euler_residual(boundary, output, eu::CentroidIntegration{}, step.time);
 
-    if (viscous_) {
-        viscous_status_->begin_async();
-        viscous_->add_residual_async(field_, *gradients_, output, boundary,
-                                     *viscous_status_, step.time);
-    }
+    if (viscous_)
+        viscous_->add_residual_async(field_, *gradients_, output, boundary, status_, step.time);
     std::visit([&](const auto& derivative) {
         using Derivative = std::remove_cvref_t<decltype(derivative)>;
         if constexpr (!std::is_same_v<Derivative, std::monostate>) {
             const auto mass = tt::CellMass{mesh_.geometry.cell_volume};
-            temporal_status_.begin_async();
-            temporal_.add_residual_async(conserved_, output, temporal_status_, derivative, mass,
+            temporal_.add_residual_async(conserved_, output, status_, derivative, mass,
                 history_->template history<Derivative::history_size>(mass));
         }
     }, step.derivative);
@@ -149,13 +145,13 @@ void Solver<Exec, Real, Properties, EOS, Storage>::assemble_jacobian(const Bound
         else return derivative.weights[0];
     }, step.derivative);
     if (viscous_) {
-        viscous_->add_jacobian_async(values, *gradients_, target, boundary, *viscous_status_, step.time);
+        viscous_->add_jacobian_async(values, *gradients_, target, boundary, status_, step.time);
         const detail::DiffusiveScale scale{properties_, static_cast<Real>(eos_.cv()),
                                            static_cast<Real>(options_.bulk_viscosity)};
-        temporal_.add_jacobian_async(target, temporal_status_,
+        temporal_.add_jacobian_async(target, status_,
             detail::PseudoTimeDiagonal{mesh_, connectivity_, primitive, eos_, cfl, weight, scale});
     } else {
-        temporal_.add_jacobian_async(target, temporal_status_,
+        temporal_.add_jacobian_async(target, status_,
             detail::PseudoTimeDiagonal{mesh_, connectivity_, primitive, eos_, cfl, weight, detail::InviscidScale{}});
     }
 }

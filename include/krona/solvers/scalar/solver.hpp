@@ -1,6 +1,7 @@
 #pragma once
 
 #include <krona/boundary/scalar/manager.hpp>
+#include <krona/diagnostics/status.hpp>
 #include <krona/fields/field_storage.hpp>
 #include <krona/fields/pack.hpp>
 #include <krona/halo/exchange.hpp>
@@ -245,8 +246,8 @@ private:
     linalg::FaceAssemblyPlan<Exec> assembly_;
     Matrix matrix_;
     linalg::Vector<SolverReal, Exec> rhs_, solution_;
-    linalg::Solver<Matrix> linear_; ///< Borrows matrix_, which is destroyed after the solver.
-    ts::AssemblyStatus<Exec> status_;
+    linalg::Solver<Matrix> linear_;                                               ///< Borrows matrix_, which is destroyed after the solver.
+    diagnostics::Status<Exec, ts::DiagnosticGroup, tt::DiagnosticGroup> status_;  ///< Checks scalar and time assembly.
     bc::Status<Exec> boundary_status_;
     halo::Exchange<Storage, Exec> field_halo_;
     using CentroidConvection = cv::ConvectionOperator<Exec, Real>;
