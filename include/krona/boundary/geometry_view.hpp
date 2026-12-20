@@ -31,6 +31,7 @@ struct GeometryView {
     /// @tparam Real Floating-point type of the context and geometric calculations.
     /// @param face Local ID of a face on the boundary of the computational domain.
     /// @param time Time copied into the context for use by conditions and profiles.
+    /// @return FaceContext<Real> populated for this boundary face.
     template<class Real>
     KOKKOS_INLINE_FUNCTION FaceContext<Real> context(LocalIndex face, Real time = 0) const {
         const std::size_t f = static_cast<std::size_t>(face);
