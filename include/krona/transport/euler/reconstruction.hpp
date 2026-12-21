@@ -11,10 +11,10 @@ namespace krona::transport::euler {
 /// @tparam Values Primitive samples read by the trace formulas.
 template <class Traces, class Values>
 struct Reconstruction {
-    Traces traces;                                         ///< Bound trace formulas for inner and boundary faces.
-    Values primitives;                                     ///< Primitive pack (`p, u, v, w, T`) read by the formulas.
-    using inner_formula = decltype(Traces::inner.formula); ///< Formula type used on inner faces.
-    using boundary_formula = decltype(Traces::boundary.formula); ///< Formula type used on physical boundary faces.
+    Traces traces;                                                 ///< Bound trace formulas for inner and boundary faces.
+    Values primitives;                                             ///< Primitive pack (`p, u, v, w, T`) read by the formulas.
+    using inner_formula = decltype(Traces::inner.formula);         ///< Formula type used on inner faces.
+    using boundary_formula = decltype(Traces::boundary.formula);   ///< Formula type used on physical boundary faces.
 
     /// @brief Returns the primitive pack shared by both formulas.
     /// @return Const reference to `primitives`.
