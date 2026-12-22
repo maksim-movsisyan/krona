@@ -45,10 +45,10 @@ struct FrozenRusanov {
                                                        bool cached_is_left) const {
         const R speed = Kokkos::max(Kokkos::abs(left.velocity.dot(unit_normal)) + left.sound_speed,
                                     Kokkos::abs(right.velocity.dot(unit_normal)) + right.sound_speed);
-        auto l = cached_is_left ? flux_jacobian(left, unit_normal, cached_primitive)
-                                : flux_jacobian(left, unit_normal, primitive_jacobian(left));
-        auto r = cached_is_left ? flux_jacobian(right, unit_normal, primitive_jacobian(right))
-                                : flux_jacobian(right, unit_normal, cached_primitive);
+        auto l = cached_is_left ? numerics::riemann::physical_flux_jacobian(left, unit_normal, cached_primitive)
+                                : numerics::riemann::physical_flux_jacobian(left, unit_normal, eos);
+        auto r = cached_is_left ? numerics::riemann::physical_flux_jacobian(right, unit_normal, eos)
+                                : numerics::riemann::physical_flux_jacobian(right, unit_normal, cached_primitive);
         for (std::size_t row = 0; row < 5; ++row) {
             l(row, row) += speed;
             r(row, row) -= speed;
@@ -71,46 +71,6 @@ struct FrozenRusanov {
                                                        numerics::riemann::State<R> right, 
                                                        numerics::riemann::Vector<R> unit_normal) const {
         return (*this)(left, right, unit_normal, primitive_jacobian(left), true);
-    }
-
-private:
-    /// @brief Computes the physical Euler flux Jacobian from a precomputed `dW/dU`.
-    /// @tparam R Scalar used for the state, normal, and matrix entries.
-    /// @param state Admissible state at which to evaluate the derivatives.
-    /// @param normal Unit normal pointing from left to right.
-    /// @param primitive Precomputed `dW/dU` at `state` (rows `1..3` nonzero only in cols `0` and `row`).
-    /// @return 5x5 Jacobian of flux density with respect to conservative densities.
-    template<class R>
-    KOKKOS_INLINE_FUNCTION static math::Matrix5<R> flux_jacobian(numerics::riemann::State<R> state,
-                                                                 numerics::riemann::Vector<R> normal,
-                                                                 const math::Matrix5<R>& primitive) {
-        const R un = state.velocity.dot(normal);
-        const R mass_flux = state.density * un;
-        const R energy_plus_pressure = numerics::riemann::conservative(state).total_energy_density + state.pressure;
-        math::Matrix5<R> jacobian;
-
-        for (std::size_t column = 0; column < 5; ++column) {
-            const R dmass = column > 0 && column < 4 ? normal[column - 1] : R{0};
-            const R dp = primitive(0, column);
-            R dun = 0;
-            if (column == 0) {
-                dun = normal.x * primitive(1, 0) + normal.y * primitive(2, 0) + normal.z * primitive(3, 0);
-                jacobian(1, 0) = mass_flux * primitive(1, 0) + normal.x * dp;
-                jacobian(2, 0) = mass_flux * primitive(2, 0) + normal.y * dp;
-                jacobian(3, 0) = mass_flux * primitive(3, 0) + normal.z * dp;
-            } else {
-                const R du_col = column < 4 ? primitive(column, column) : R{0};
-                if (column < 4) dun = normal[column - 1] * du_col;
-                jacobian(1, column) = state.velocity.x * dmass + normal.x * dp;
-                jacobian(2, column) = state.velocity.y * dmass + normal.y * dp;
-                jacobian(3, column) = state.velocity.z * dmass + normal.z * dp;
-                if (column < 4) jacobian(column, column) += mass_flux * du_col;
-            }
-            jacobian(0, column) = dmass;
-            const R denergy = column == 4 ? R{1} : R{0};
-            jacobian(4, column) = un * (denergy + dp) + energy_plus_pressure * dun;
-        }
-        return jacobian;
     }
 };
 
