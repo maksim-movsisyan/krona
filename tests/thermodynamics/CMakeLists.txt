@@ -1,5 +1,5 @@
 add_executable(krona_test_acoustic_state test_acoustic_state.cpp)
-target_link_libraries(krona_test_acoustic_state PRIVATE krona_test_support krona::thermodynamics)
+target_link_libraries(krona_test_acoustic_state PRIVATE krona_test_harness krona::thermodynamics)
 
 add_test(NAME thermodynamics.acoustic_state
     COMMAND "${MPIEXEC_EXECUTABLE}" "${MPIEXEC_NUMPROC_FLAG}" 1
