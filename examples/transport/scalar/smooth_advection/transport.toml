@@ -54,7 +54,8 @@ absolute_tolerance = 0.0
 maximum_iterations = 500
 restart_length = 50                                     # Used by restarted Krylov methods such as GMRES.
 verify_residual = false                                 # Set true to recompute the final linear residual.
-[flow.linear_solver.trilinos]
+
+[scalars.phi.linear_solver.trilinos]
 # orthogonalization = "IMGS"                            # Override the Belos default. Also accepts "ICGS" and "DGKS".
 relaxation_type = "Jacobi"                              # Ifpack2 RELAXATION method.
 relaxation_sweeps = 1                                   # Number of relaxation sweeps, at least 1.

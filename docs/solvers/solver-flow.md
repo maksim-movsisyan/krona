@@ -155,12 +155,9 @@ With weights $w_j$ from the selected derivative and $U^*$ the current guess at
 the new time, the correction equation is
 
 $$
-\left[J + \left(\frac{V}{\Delta	au} + w_0 V
-ight)I_5
-ight]\delta U
+\left[J + \left(\frac{V}{\Delta	au} + w_0 V\right)I_5\right]\delta U
 =
-R(U^*,t^{n+1}) - V\left(w_0U^* + \sum_{j\ge 1}w_jU^{n+1-j}
-ight).
+R(U^*,t^{n+1}) - V\left(w_0U^* + \sum_{j\ge 1}w_jU^{n+1-j}\right).
 $$
 
 The transient operator adds the physical residual and assembles the combined
