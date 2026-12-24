@@ -1,6 +1,7 @@
 #pragma once
 
 #include <krona/boundary/physical/diagnostic_group.hpp>
+#include <krona/diagnostics/iteration_timer.hpp>
 #include <krona/diagnostics/status.hpp>
 #include <krona/fields/field_storage.hpp>
 #include <krona/fields/pack.hpp>
@@ -22,6 +23,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -37,8 +39,6 @@ namespace tt = transport::transient;
 namespace ct = transport::compressible;
 namespace nt = numerics::time;
 
-namespace detail { class IterationTimer; }
-
 /// @brief Solves the five compressible equations on a partitioned static mesh.
 /// @tparam Exec Execution space shared with the boundary manager.
 /// @tparam Real Arithmetic type for the state, face physics and local pseudo-time step.
@@ -46,8 +46,8 @@ namespace detail { class IterationTimer; }
 /// @tparam EOS Device-copyable calorically perfect equation of state. Supplies checked
 /// acoustic conversions in (p,T) and (rho,e), rho-e derivatives and constant cv().
 /// @tparam Storage Value type of the primitive and reconstruction fields.
-/// @details Owns the compact block system, linear solver and reconstruction plans.
-/// Borrows the writable state fields and standalone gradient workspace.
+/// @details Owns the compact block system, linear solver and derivative workspaces.
+/// Borrows the writable conservative and primitive fields.
 /// Keep the communicator, mesh and fields alive. Call collective methods in the same order
 /// on every rank. Steady boundary profiles use time zero; transient profiles use the new time level.
 template<class Exec, class Real, class Properties, class EOS = thermodynamics::IdealGas<Real>,
@@ -81,8 +81,6 @@ public:
     using PrimitivePack = Pack<Storage, 5>;
     /// @brief Writable density, momentum and total energy density for owned cells.
     using ConservativePack = Pack<Real, 5>;
-    /// @brief Writable derivatives of each primitive, in x, y and z order.
-    using GradientPack = Pack<Storage, 15>;
 
     /// @brief Binds the state fields and builds the reusable block system and halo exchanges.
     /// @param host Host partition used to build the sparsity pattern and patch catalog.
@@ -94,8 +92,6 @@ public:
     /// @param primitives Writable components p,u,v,w,T, including ghosts. Include the
     /// physical boundary slots when options.needs_boundary_samples() is true. Initialize the
     /// owned primitive and conservative values consistently before solving.
-    /// @param gradients Writable workspace for owned and ghost derivatives ordered as 3*component + axis.
-    /// The solver fills this workspace when options.needs_gradients() is true. Field allocations must be disjoint.
     /// @param eos Equation of state consistent with the physical boundary model.
     /// @param properties Molecular transport model. Evaluated when viscous transport is enabled.
     /// @param options Numerical settings shared by all ranks.
@@ -103,7 +99,7 @@ public:
     /// @param exec Execution instance also used by the boundary manager.
     Solver(const mesh::host::MeshPart& host, Mesh mesh, Connectivity connectivity, Geometry geometry,
            mesh::host::HaloPlanView halo_plan, ConservativePack conserved, PrimitivePack primitives,
-           std::optional<GradientPack> gradients, EOS eos, Properties properties, Options options,
+           EOS eos, Properties properties, Options options,
            mpi::CommView comm, Exec exec = {});
 
     Solver(const Solver&) = delete;
@@ -122,7 +118,7 @@ public:
     /// @param boundary Finalized physical boundary manager using the same mesh, EOS and execution instance.
     /// @return Residual norms and diagnostics of the input iterate, linear iteration count and timings.
     /// On return, the owned conservative and primitive fields contain the updated state.
-    /// The prepared gradients, primitive ghosts and boundary outputs belong to the input iterate.
+    /// Primitive ghosts and boundary samples may still contain values from the input iterate.
     template<class Boundary>
     [[nodiscard]] IterationResult iterate(const Boundary& boundary);
 
@@ -134,7 +130,6 @@ public:
     /// zero-based index and report. The callback runs after any owned-state update.
     /// The reported residual always belongs to the evaluated input state. The final report has no linear solve.
     /// @return The convergence status, update count and initial and final residual norms.
-    /// Prepared gradients correspond to the state of the final residual evaluation.
     template<class Boundary, class Observe>
     [[nodiscard]] SolveResult solve_steady(const Boundary& boundary, const Observe& observe);
 
@@ -203,7 +198,7 @@ private:
     double time_ = 0;                                                        ///< Time at the last accepted layer.
     std::uint64_t steps_ = 0;                                                ///< Physical steps accepted in this run.
     std::optional<gr::GradientOperator<Exec>> gradient_;                     ///< Standalone gradient operator for the active schemes.
-    std::optional<GradientPack> gradients_;                                  ///< Borrowed derivative workspace, overwritten during preparation.
+    std::optional<fields::FieldStorage<Storage, 15, Exec>> gradients_;       ///< Owned and ghost gradients, with three axes per primitive.
     std::optional<FactorStorage> factors_;                                   ///< Limiter factors shared by the residual and boundary Jacobian.
     std::optional<solvers::detail::QuadraticWorkspace<Exec, PrimitivePack::components, Storage>> quadratic_;///< Fitting weights and derivative workspace for quadratic convection.
     halo::Exchange<Storage, Exec> field_halo_;                               ///< Exchanges primitive ghost cells.
@@ -248,37 +243,26 @@ private:
     template<class Visit>
     void with_face_traces(const Visit& visit) const;
 
-    /// @brief Computes active limiter factors and exchanges the derivatives and factors.
-    /// @tparam Traces Paired face traces over local and MPI interface faces.
-    /// @tparam Rule Centroid or Gauss quadrature used by the Euler residual.
-    /// @param traces Unlimited face traces used to compute limiter factors.
+    /// @brief Prepares limiter factors and exchanges derivative fields before binding the Euler reconstruction.
+    /// @tparam Rule Centroid or Gauss quadrature used by the Euler residual and limiter checks.
+    /// @tparam Visit Host callable receiving the Euler reconstruction for both face sets.
     /// @param rule Selects the points at which the limiter checks the traces.
-    template<class Traces, class Rule>
-    void prepare_face_fields(const Traces& traces, const Rule& rule);
-
-    /// @brief Passes the same bound boundary reconstruction to the residual and the Jacobian.
-    /// @tparam Trace Owner trace used on boundary faces.
-    /// @tparam Visit Host callable receiving the bound Euler reconstruction.
-    /// @param trace Unlimited trace selected for boundary faces.
-    /// @param visit Called with the boundary reconstruction and its active limiter.
-    template<class Trace, class Visit>
-    void with_boundary_reconstruction(const Trace& trace, const Visit& visit) const;
+    /// @param visit Called with the bound primitive field and active trace formulas.
+    template<class Rule, class Visit>
+    void with_face_reconstruction(const Rule& rule, const Visit& visit);
 
     /// @brief Builds the RHS and measures the residual of the prepared state.
     /// @tparam Boundary Finalized physical boundary manager.
-    /// @tparam Traces Face traces used for the interior Euler residual.
-    /// @tparam BoundaryReconstruction Euler reconstruction bound to the boundary trace.
+    /// @tparam Reconstruction Euler reconstruction supplying the states on both face sets.
     /// @tparam Rule Centroid or Gauss quadrature used by the Euler residual.
     /// @param boundary Supplies the exterior states and viscous boundary data.
-    /// @param traces Unlimited traces used for the interior Euler residual.
-    /// @param boundary_reconstruction Supplies the interior states on boundary faces.
+    /// @param reconstruction Supplies the reconstructed primitive states.
     /// @param rule Quadrature used to integrate the Euler flux.
     /// @param step Physical time and derivative coefficients.
     /// @param result Receives the combined and per-equation norms.
-    template<class Boundary, class Traces, class BoundaryReconstruction, class Rule>
-    void assemble_residual(const Boundary& boundary, const Traces& traces,
-                           const BoundaryReconstruction& boundary_reconstruction, const Rule& rule,
-                           const StepContext& step, IterationResult& result);
+    template<class Boundary, class Reconstruction, class Rule>
+    void assemble_residual(const Boundary& boundary, const Reconstruction& reconstruction,
+                           const Rule& rule, const StepContext& step, IterationResult& result);
 
     /// @brief Builds the compact Jacobian and adds the physical and pseudo-time diagonals.
     /// @tparam Boundary Finalized physical boundary manager.
@@ -293,7 +277,7 @@ private:
     /// @brief Solves for the correction and updates both owned state packs.
     /// @param result Receives the Krylov count, optional verified residual and phase timings.
     /// @param timer Measures the linear solve and state update when enabled.
-    void solve_linear_update(IterationResult& result, detail::IterationTimer& timer);
+    void solve_linear_update(IterationResult& result, diagnostics::IterationTimer& timer);
 };
 
 } // namespace krona::solvers::flow

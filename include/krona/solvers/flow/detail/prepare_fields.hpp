@@ -3,7 +3,7 @@
 #include <krona/solvers/flow/detail/prepare_gradients.hpp>
 #include <krona/solvers/flow/detail/reconstruction.hpp>
 #include <krona/solvers/flow/detail/solver_declaration.hpp>
-#include <krona/solvers/flow/detail/state.hpp>
+#include <krona/flow/detail/state_fields.hpp>
 
 #include <type_traits>
 
@@ -15,12 +15,12 @@ void Solver<Exec, Real, Properties, EOS, Storage>::prepare_cell_fields(const Bou
     mpi::require(boundary.execution_space() == exec_, "Flow: boundary uses another execution instance");
     field_halo_.exchange();
     if (gradient_) {
-        detail::prepare_gradients(boundary, detail::primitive_views(field_), *gradient_, field_,
-                                  *gradients_, properties_, options_.viscous_enabled, status_, time);
+        detail::prepare_gradients(boundary, krona::flow::detail::primitive_views(field_), *gradient_, field_,
+                                  fields::pack(gradients_->view()), properties_, options_.viscous_enabled, status_, time);
     } else if (factors_) {
         // The limiter uses boundary samples even when the quadratic fit uses only cell values.
         status_.begin_async();
-        boundary.apply_async(detail::primitive_views(field_), status_, boundary::scalar::NoFluxLaw{},
+        boundary.apply_async(krona::flow::detail::primitive_views(field_), status_, boundary::scalar::NoFluxLaw{},
                              ph::Corrections<>{}, time);
         status_.check();
     }
@@ -37,14 +37,21 @@ void Solver<Exec, Real, Properties, EOS, Storage>::with_face_traces(const Visit&
         const auto trace = rec::Trace{rec::PointSides{}, quadratic_->formula()};
         visit(trace, trace);
     } else {
-        detail::with_gradient_traces<Real>(options_.reconstruction, rec::gradient_pack(*gradients_), visit);
+        const auto gradients = rec::gradient_pack(fields::pack(gradients_->view()));
+        detail::with_gradient_traces<Real>(options_.reconstruction, gradients, visit);
     }
 }
 
 template<class Exec, class Real, class Properties, class EOS, class Storage>
-template<class Traces, class Rule>
-void Solver<Exec, Real, Properties, EOS, Storage>::prepare_face_fields(const Traces& traces, const Rule& rule) {
-    if constexpr (!std::is_same_v<decltype(traces.inner.formula), rec::FirstOrder>) {
+template<class Rule, class Visit>
+void Solver<Exec, Real, Properties, EOS, Storage>::with_face_reconstruction(const Rule& rule, const Visit& visit) {
+    with_face_traces([&](const auto& inner, const auto& boundary) {
+        const auto traces = rec::FaceTraces{inner, boundary, stencil_};
+        const auto use_traces = [&](const auto& prepared) {
+            if (derivative_halo_) derivative_halo_->exchange();
+            visit(eu::Reconstruction{prepared, field_});
+        };
+
         if (factors_) {
             const auto factors = fields::pack(factors_->view());
             if constexpr (std::is_same_v<Rule, eu::CentroidIntegration>)
@@ -52,21 +59,18 @@ void Solver<Exec, Real, Properties, EOS, Storage>::prepare_face_fields(const Tra
             else
                 rec::compute_limiters_async<Real>(exec_, field_, cell_stencil_,
                                                   rec::QuadratureFaceChecks{traces, rule}, factors);
-        }
-    }
-    if (derivative_halo_) derivative_halo_->exchange();
-}
 
-template<class Exec, class Real, class Properties, class EOS, class Storage>
-template<class Trace, class Visit>
-void Solver<Exec, Real, Properties, EOS, Storage>::with_boundary_reconstruction(const Trace& trace,
-                                                                                const Visit& visit) const {
-    const auto traces = rec::FaceTraces{trace, trace, stencil_};
-    if constexpr (!std::is_same_v<decltype(trace.formula), rec::FirstOrder>) {
-        if (factors_)
-            return visit(eu::Reconstruction{rec::limited(traces, fields::pack(factors_->view())), field_});
-    }
-    visit(eu::Reconstruction{traces, field_});
+            const auto limit = [&](const auto& trace) {
+                if constexpr (std::is_same_v<decltype(trace.formula), rec::FirstOrder>)
+                    return trace;
+                else
+                    return rec::Trace{trace.sides, rec::Limited{trace.formula, factors}};
+            };
+            use_traces(rec::FaceTraces{limit(inner), limit(boundary), stencil_});
+        } else {
+            use_traces(traces);
+        }
+    });
 }
 
 } // namespace krona::solvers::flow

@@ -75,9 +75,10 @@ struct SolveResult {
 
 /// @brief Describes an accepted physical step, including one accepted at the update limit.
 struct StepResult {
-    double time = 0;                                                                                 ///< Absolute physical time of the returned state.
-    transport::compressible::TimeScheme scheme = transport::compressible::TimeScheme::BackwardEuler; ///< Scheme actually used, including startup.
-    SolveResult solve;                                                                               ///< Convergence and residuals of the inner pseudo-time solve.
+    double time = 0;                                          ///< Absolute physical time of the returned state.
+    transport::compressible::TimeScheme scheme = 
+        transport::compressible::TimeScheme::BackwardEuler;   ///< Scheme actually used, including startup.
+    SolveResult solve;                                        ///< Convergence and residuals of the inner pseudo-time solve.
 };
 
 } // namespace krona::solvers::flow

@@ -2,11 +2,11 @@
 
 #include <chrono>
 
-namespace krona::solvers::flow::detail {
+namespace krona::diagnostics {
 
-/// @brief Measures phase boundaries on the host when iteration timing is enabled.
+/// @brief Measures elapsed host time for the phases of an iteration.
 class IterationTimer {
-    using Clock = std::chrono::steady_clock;
+    using Clock = std::chrono::steady_clock; ///< Monotonic clock used for elapsed time.
 public:
     /// @brief Starts an iteration timer.
     /// @param active Enables readings of the host clock.
@@ -39,4 +39,4 @@ private:
     bool active_;                ///< Enables observations of the host clock.
 };
 
-} // namespace krona::solvers::flow::detail
+} // namespace krona::diagnostics

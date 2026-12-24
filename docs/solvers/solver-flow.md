@@ -3,6 +3,7 @@
 `krona::solvers::flow::Solver` solves the five compressible equations on a static, partitioned 3D mesh. It runs Euler with inviscid fluxes by default. Set `Options::viscous_enabled` to include laminar viscous stress, viscous work, and heat conduction. The steady mode uses local pseudo-time stepping. The transient mode uses the same inner loop to solve each physical time level.
 
 Include `<krona/solvers/flow/solver.hpp>` and link `krona::solver_flow` in a build with Trilinos enabled.
+
 ## Contents
 
 - [1. Ownership and inputs](#1-ownership-and-inputs)
@@ -14,17 +15,16 @@ Include `<krona/solvers/flow/solver.hpp>` and link `krona::solver_flow` in a bui
 
 ## 1. Ownership and inputs
 
-The solver owns the block sparsity pattern, the BSR matrix with $5\times5$ blocks, the linear solver, the RHS and increment, the residual workspace, the halo exchanges, and any limiter factors. The caller allocates the state fields and any standalone gradient workspace and gives the solver writable packs. The solver computes the gradient workspace from the current primitives before each residual evaluation that needs it. `fields::pack()` can combine separate allocations in the same memory space. Keep those allocations disjoint and keep them, the mesh storage, and the partition communicator alive for the life of the solver.
+The solver owns the block system, the linear solver, the residual workspace, the halo exchanges and the reconstruction workspaces. The caller allocates the conservative and primitive fields and passes writable packs. `fields::pack()` can combine separate allocations in the same memory space. Keep those allocations disjoint and keep them, the mesh storage, and the partition communicator alive for the life of the solver.
 
 | Pack | Component order | Type and extent |
 | --- | --- | --- |
 | `ConservativePack` | `rho, rho*u, rho*v, rho*w, rho*E` | `Real`, exactly the owned cells. `E` is specific total energy. |
 | `PrimitivePack` | `p, u, v, w, T` | `Storage`, owned cells followed by MPI ghosts. Append physical-face slots when `options.needs_boundary_samples()` is true. |
-| `GradientPack` | For each primitive component, its Cartesian derivatives in `x, y, z` order. The index is `3*component + axis`. | `Storage`, owned and ghost cells. Supply the pack when `options.needs_gradients()` is true. |
 
 `Real` controls state and flux arithmetic. `Storage` defaults to `StorageReal`. The residual workspace uses `AccumulationReal`, and the native matrix, RHS, and linear increment use `SolverReal`.
 
-Use the host partition, its matching device mesh view, device `CellFaces` connectivity, and the mesh halo plan. Size the primitive fields using `boundary.required_field_size()` when boundary samples are needed. If `options.needs_gradients()` is true, prepare the auxiliary metrics selected by `numerics::gradient::requirements(options.gradient)`. For inviscid first-order or quadratic runs pass `std::nullopt` for the standalone gradients. The solver builds and owns the cell moments, fitting weights and derivative fields used by quadratic reconstruction.
+Use the host partition, its matching device mesh view, device `CellFaces` connectivity, and the mesh halo plan. Size the primitive fields using `boundary.required_field_size()` when boundary samples are needed. If `options.needs_gradients()` is true, prepare the auxiliary metrics selected by `numerics::gradient::requirements(options.gradient)`. The solver allocates the standalone gradients in owned and ghost cell order when they are needed and computes them from the current primitives before assembling the residual. Quadratic reconstruction has its own cell moments, fitting weights and derivative fields.
 
 Finalize a [physical boundary manager](../boundary/boundary-physical.md) for the same mesh, equation of state, and execution-space instance. Use matching halo tags on neighbouring ranks and distinct tags for exchanges that can run concurrently.
 
@@ -50,7 +50,7 @@ This example uses a viscous ideal gas with constant transport coefficients. It a
 
 ```cpp
 #include <krona/flow/primitive.hpp>
-#include <krona/solvers/flow/initial_state.hpp>
+#include <krona/flow/initial_state.hpp>
 #include <krona/solvers/flow/solver.hpp>
 #include <krona/transport/properties/properties.hpp>
 
@@ -71,14 +71,12 @@ options.linear.preconditioner = "RELAXATION";
 using Solver = fs::Solver<Exec, Real, decltype(properties)>;
 const auto conserved = krona::fields::pack(density.view(), momentum.view(), energy.view());
 const auto primitives = krona::fields::pack(pressure.view(), velocity.view(), temperature.view());
-const std::optional<Solver::GradientPack> gradients{
-    krona::fields::pack(grad_pressure.view(), grad_velocity.view(), grad_temperature.view())};
 
-fs::initialize_from_primitive(exec, conserved, primitives, gas, KOKKOS_LAMBDA(std::size_t) {
+krona::flow::initialize_from_primitive(exec, conserved, primitives, gas, KOKKOS_LAMBDA(std::size_t) {
     return krona::flow::Primitive<Real, true>{Real{100000}, {Real{0}, Real{0}, Real{0}}, Real{300}};
 });
 Solver solver(host, mesh, connectivity, geometry, halo_plan,
-              conserved, primitives, gradients, gas, properties, options, comm, exec);
+              conserved, primitives, gas, properties, options, comm, exec);
 const auto result = solver.solve_steady(boundary);
 ```
 
@@ -87,7 +85,7 @@ const auto result = solver.solve_steady(boundary);
 ## 4. One pseudo-time iteration
 
 1. **Prepare cell fields.** Exchange primitive ghosts and fill the boundary samples required by the gradient operator or the limiter. In viscous mode, use the first gradient to correct the boundary samples, then recompute the gradient once. For quadratic convection, fit the owned gradients and Hessians from the primitive cell fields.
-2. **Prepare the face reconstruction.** Select the inner and boundary traces, compute any limiter factors and exchange the active derivatives and factors. The viscous operator uses the unlimited standalone gradients.
+2. **Prepare the face reconstruction.** Select the inner and boundary traces, compute any limiter factors and exchange the active derivatives and factors. Bind the two traces to one Euler reconstruction. Each trace uses the prepared factors if its scheme reconstructs an increment. The viscous operator uses the unlimited standalone gradients.
 3. **Evaluate the residual.** Accumulate the signed Euler, viscous and physical time contributions, convert them to the linear RHS and measure its norm. On boundary faces, quadratic uses its fitted polynomial, linear and MUSCL extrapolate a linear trace, and TVD uses the owner-cell value. The boundary manager supplies the exterior state.
 4. **Update when needed.** Assemble the compact Jacobian and add the time diagonals. The Euler inner blocks use cell-centred frozen Rusanov. The boundary blocks use the boundary reconstruction from the residual, evaluated at the centroid. Symmetry faces and slip walls with zero normal wall velocity use the analytic reflected Rusanov derivative for an ideal gas. Other Euler boundary faces use finite differences. Both hold the reconstruction increment fixed. The viscous blocks use frozen transport coefficients and the default wall linearization. Solve from a zero increment, apply the relaxed conservative correction and recover the owned primitive variables.
 
@@ -116,7 +114,7 @@ $$
 
 ## 5. Convergence, diagnostics, and output state
 
-`iterate(boundary)` always performs one update. Its residual report belongs to the input state. The owned conservative and primitive fields hold the updated state on return. Prepared gradients, primitive ghosts, and boundary slots correspond to the input iterate.
+`iterate(boundary)` always performs one update. Its residual report belongs to the input state. The owned conservative and primitive fields hold the updated state on return. Primitive ghosts and boundary samples may still contain values from the input iterate.
 
 `solve_steady(boundary)` evaluates the residual before deciding whether to update. It stops when the combined residual norm satisfies
 
@@ -126,7 +124,7 @@ $$
      \mathrm{relative\ tolerance}\,\lVert R_0\rVert_2)
 $$
 
-or when the update limit is reached. Its final evaluation skips the Jacobian and linear solve. `SolveResult` reports the convergence flag, the number of updates, and the initial and final norms. Reaching the update limit returns the latest state with `converged == false` if the tolerance was unmet. Linear nonconvergence, invalid assembly data, and nonphysical state updates abort the MPI job. Prepared fields and gradients at the final evaluation describe the returned state.
+or when the update limit is reached. Its final evaluation skips the Jacobian and linear solve. `SolveResult` reports the convergence flag, the number of updates, and the initial and final norms. Reaching the update limit returns the latest state with `converged == false` if the tolerance was unmet. Linear nonconvergence, invalid assembly data, and nonphysical state updates abort the MPI job. Any primitive ghosts and boundary samples prepared during the final evaluation describe the returned state.
 
 The five reported equation norms are global Euclidean norms of the stored linear RHS entries, in conservative component order. They are computed after conversion to `SolverReal`, with sums of squares accumulated in double precision and reduced across MPI ranks. The combined norm is the Euclidean norm over all five components. It uses the raw integrated residuals in the chosen units. The same norm is passed to the zero-guess linear solve.
 
@@ -141,12 +139,12 @@ See [the Euler operator](../transport/transport-euler.md) and [the viscous opera
 Set `options.time = fs::TimeOptions{krona::transport::compressible::TimeScheme::Bdf2, dt}` before constructing the solver. After initializing the two owned state packs, call `solver.initialize_history(initial_time)` once and then call `solver.advance(boundary)` for each physical step. The caller chooses the number
 of steps. The result reports the accepted time, the scheme used, and the convergence report of the inner solve.
 
-Backward Euler stores one accepted conservative layer. BDF2 stores two and starts with Backward Euler when only one layer is available. In each inner iteration the boundary samples, Euler and viscous residuals, and boundary Jacobian use the same new physical time. The trial conservative state changes during the inner solve, while the accepted layers are fixed. 
+Backward Euler stores one accepted conservative layer. BDF2 stores two and starts with Backward Euler when only one layer is available. In each inner iteration the boundary samples, Euler and viscous residuals, and boundary Jacobian use the same new physical time. The trial conservative state changes during the inner solve, while the accepted layers are fixed.
 
 With weights $w_j$ from the selected derivative and $U^*$ the current guess at the new time, the correction equation is
 
 $$
-\left[J + \left(\frac{V}{\Delta	au} + w_0 V\right)I_5\right]\delta U
+\left[J + \left(\frac{V}{\Delta\tau} + w_0 V\right)I_5\right]\delta U
 =
 R(U^*,t^{n+1}) - V\left(w_0U^* + \sum_{j\ge 1}w_jU^{n+1-j}\right).
 $$

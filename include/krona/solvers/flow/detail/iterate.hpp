@@ -1,7 +1,6 @@
 #pragma once
 
 #include <krona/solvers/flow/detail/assembly.hpp>
-#include <krona/solvers/flow/detail/iteration_timer.hpp>
 #include <krona/solvers/flow/detail/prepare_fields.hpp>
 
 #include <algorithm>
@@ -89,29 +88,25 @@ template<class Boundary, class DecideUpdate>
 IterationResult Solver<Exec, Real, Properties, EOS, Storage>::evaluate_iteration(const Boundary& boundary, 
                                                                                  const StepContext& step, 
                                                                                  const DecideUpdate& decide_update) {
-    detail::IterationTimer timer{options_.measure_iteration_time};
+    diagnostics::IterationTimer timer{options_.measure_iteration_time};
     IterationResult result;
     prepare_cell_fields(boundary, step.time);
 
     const auto evaluate = [&](const auto& rule) {
-        with_face_traces([&](const auto& inner, const auto& outer) {
-            const auto traces = rec::FaceTraces{inner, outer, stencil_};
-            prepare_face_fields(traces, rule);
+        with_face_reconstruction(rule, [&](const auto& reconstruction) {
             if (timer.active() && (gradient_ || quadratic_)) exec_.fence("Flow: field preparation complete");
             result.timings.prepare_fields = timer.lap();
 
-            with_boundary_reconstruction(outer, [&](const auto& boundary_reconstruction) {
-                assemble_residual(boundary, traces, boundary_reconstruction, rule, step, result);
-                result.timings.residual = timer.lap();
-                const bool update = decide_update(result.residual_norm);
-                if (update) assemble_jacobian(boundary, boundary_reconstruction, step);
-                result.euler = eu::assembly_report(status_.check());
-                if (update) {
-                    matrix_.commit();
-                    result.timings.jacobian = timer.lap();
-                    solve_linear_update(result, timer);
-                }
-            });
+            assemble_residual(boundary, reconstruction, rule, step, result);
+            result.timings.residual = timer.lap();
+            const bool update = decide_update(result.residual_norm);
+            if (update) assemble_jacobian(boundary, reconstruction, step);
+            result.euler = eu::assembly_report(status_.check());
+            if (update) {
+                matrix_.commit();
+                result.timings.jacobian = timer.lap();
+                solve_linear_update(result, timer);
+            }
         });
     };
     if (quadrature_) evaluate(*quadrature_);
@@ -123,14 +118,14 @@ IterationResult Solver<Exec, Real, Properties, EOS, Storage>::evaluate_iteration
 
 template<class Exec, class Real, class Properties, class EOS, class Storage>
 void Solver<Exec, Real, Properties, EOS, Storage>::solve_linear_update(IterationResult& result,
-                                                                       detail::IterationTimer& timer) {
+                                                                       diagnostics::IterationTimer& timer) {
     const auto solved = linear_.solve_from_zero(rhs_, increment_, result.residual_norm, exec_);
     mpi::require(solved.converged, "Flow: linear solve did not converge");
     result.linear_iterations = solved.iterations;
     if (solved.residual_checked) result.linear_residual_norm = solved.residual_norm;
     result.timings.linear_solve = timer.lap();
     detail::update_state<Real, Storage>(exec_, conserved_, increment_.read(exec_),
-        detail::primitive_views(field_), eos_, static_cast<Real>(options_.pseudo_time.relaxation));
+        krona::flow::detail::primitive_views(field_), eos_, static_cast<Real>(options_.pseudo_time.relaxation));
     increment_.commit();
     result.timings.update_state = timer.lap();
 }

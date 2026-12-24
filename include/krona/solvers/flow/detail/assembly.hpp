@@ -13,28 +13,19 @@
 namespace krona::solvers::flow {
 
 template<class Exec, class Real, class Properties, class EOS, class Storage>
-template<class Boundary, class Traces, class BoundaryReconstruction, class Rule>
-void Solver<Exec, Real, Properties, EOS, Storage>::assemble_residual(const Boundary& boundary, const Traces& traces, 
-                                                                     const BoundaryReconstruction& boundary_reconstruction,
-                                                                     const Rule& rule, const StepContext& step, 
-                                                                     IterationResult& result) {
+template<class Boundary, class Reconstruction, class Rule>
+void Solver<Exec, Real, Properties, EOS, Storage>::assemble_residual(const Boundary& boundary, 
+                                                                     const Reconstruction& reconstruction, const Rule& rule,
+                                                                     const StepContext& step, IterationResult& result) {
     residual_.fill_async(exec_, AccumulationReal{0});
     const auto output = fields::pack(residual_.view());
     status_.begin_async();
-    const auto add_inner = [&](const auto& inner) {
-        euler_.add_inner_residual_async(eu::Reconstruction{inner, field_}, output, status_, {}, {}, rule);
-    };
-    if constexpr (!std::is_same_v<decltype(traces.inner.formula), rec::FirstOrder>) {
-        if (factors_) add_inner(rec::limited(traces, fields::pack(factors_->view())));
-        else add_inner(traces);
-    } else {
-        add_inner(traces);
-    }
-    euler_.add_boundary_residual_async(boundary_reconstruction, output, boundary, status_,
+    euler_.add_inner_residual_async(reconstruction, output, status_, {}, {}, rule);
+    euler_.add_boundary_residual_async(reconstruction, output, boundary, status_,
                                        eu::EvaluatedExterior<>{}, step.time, {}, rule);
 
     if (viscous_)
-        viscous_->add_residual_async(field_, *gradients_, output, boundary, status_, step.time);
+        viscous_->add_residual_async(field_, fields::pack(gradients_->view()), output, boundary, status_, step.time);
     std::visit([&](const auto& derivative) {
         using Derivative = std::remove_cvref_t<decltype(derivative)>;
         if constexpr (!std::is_same_v<Derivative, std::monostate>) {
@@ -67,7 +58,7 @@ void Solver<Exec, Real, Properties, EOS, Storage>::assemble_jacobian(const Bound
     euler_.add_boundary_jacobian_async(target, reconstruction, boundary, status_, eu::EvaluatedExterior<>{},
                                        step.time, {}, eu::WallLinearization{eu::RusanovWallPressure{}});
 
-    const auto primitive = detail::primitive_views(field_);
+    const auto primitive = krona::flow::detail::primitive_views(field_);
     const auto cfl = static_cast<Real>(options_.pseudo_time.cfl);
     const auto weight = std::visit([](const auto& derivative) -> TemporalReal {
         if constexpr (std::is_same_v<std::remove_cvref_t<decltype(derivative)>, std::monostate>)
@@ -75,7 +66,7 @@ void Solver<Exec, Real, Properties, EOS, Storage>::assemble_jacobian(const Bound
         else return derivative.weights[0];
     }, step.derivative);
     if (viscous_) {
-        viscous_->add_jacobian_async(values, *gradients_, target, boundary, status_, step.time);
+        viscous_->add_jacobian_async(values, fields::pack(gradients_->view()), target, boundary, status_, step.time);
         const detail::DiffusiveScale scale{properties_, static_cast<Real>(eos_.cv()),
                                            static_cast<Real>(options_.bulk_viscosity)};
         temporal_.add_jacobian_async(target, status_,

@@ -62,30 +62,23 @@ template<class Boundary, class Primitive, class Gradient, class Q, class G, clas
 void prepare_gradients(const Boundary& boundary, Primitive primitive, const Gradient& gradient,
                        const Q& q, const G& output, const Properties& properties, bool viscous, Status& status, Real time) {
     namespace ph = boundary::physical;
-    using Components = std::make_index_sequence<Q::components>;
-    if (!viscous) {
+    const auto evaluate = [&](const auto& law, const auto& corrections) {
         status.begin_async();
-        boundary.apply_async(primitive, status, boundary::scalar::NoFluxLaw{}, ph::Corrections<>{}, time);
+        boundary.apply_async(primitive, status, law, corrections, time);
         status.check();
-        apply_gradients(gradient, q, output, Components{});
+        apply_gradients(gradient, q, output, std::make_index_sequence<Q::components>{});
+    };
+
+    if (!viscous) {
+        evaluate(boundary::scalar::NoFluxLaw{}, ph::Corrections<>{});
         return;
     }
 
     const transport::viscous::WallHeatFlux heat{q, properties};
-    status.begin_async();
-    boundary.apply_async(primitive, status, heat, ph::Corrections<>{}, time);
-    status.check();
-    apply_gradients(gradient, q, output, Components{});
-
-    const ph::Corrections corrections{boundary_correction<0>(output),
-                 ph::VectorCorrection{boundary_correction<1>(output), 
-                                      boundary_correction<2>(output), 
-                                      boundary_correction<3>(output)},
-                                      boundary_correction<4>(output)};
-    status.begin_async();
-    boundary.apply_async(primitive, status, heat, corrections, time);
-    status.check();
-    apply_gradients(gradient, q, output, Components{});
+    evaluate(heat, ph::Corrections<>{});
+    const ph::VectorCorrection velocity{boundary_correction<1>(output), boundary_correction<2>(output),
+                                        boundary_correction<3>(output)};
+    evaluate(heat, ph::Corrections{boundary_correction<0>(output), velocity, boundary_correction<4>(output)});
 }
 
 } // namespace krona::solvers::flow::detail
