@@ -1,5 +1,13 @@
+#pragma once
+
+#include <krona/solvers/flow/detail/solver_declaration.hpp>
+#include <krona/transport/detail/component_pack.hpp>
+
+#include <cmath>
+#include <limits>
+#include <utility>
+
 namespace krona::solvers::flow {
-namespace ct = transport::compressible;
 
 template<class Exec, class Real, class Properties, class EOS, class Storage>
 Solver<Exec, Real, Properties, EOS, Storage>::Solver(
@@ -54,19 +62,19 @@ Solver<Exec, Real, Properties, EOS, Storage>::Solver(
         quadratic_.emplace(host, exec_);
 
     if (gradient_ || quadratic_) {
-        gradient_halo_.emplace(mesh_, halo_plan, comm, options_.gradient_tag, exec_);
+        derivative_halo_.emplace(mesh_, halo_plan, comm, options_.gradient_tag, exec_);
         if (gradient_)
-            gradient_halo_->add_pack(*gradients_);
+            derivative_halo_->add_pack(*gradients_);
         if (quadratic_)
             for (const auto& field : quadratic_->derivative_fields())
-                gradient_halo_->add_field(field);
+                derivative_halo_->add_field(field);
         if (options_.reconstruction.cell_limiter == ct::CellLimiter::BarthJespersen) {
             mpi::require(field_.size() >= cell_stencil_.required_value_entries(),
                          "Flow: missing primitive boundary slots for the cell limiter");
             factors_.emplace("flow_solver/limiter", cells, fields::FieldLocation::Cell, exec_);
-            gradient_halo_->add_field(factors_->view());
+            derivative_halo_->add_field(factors_->view());
         }
-        gradient_halo_->prepare();
+        derivative_halo_->prepare();
     }
 }
 

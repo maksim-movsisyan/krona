@@ -14,7 +14,7 @@ Include `<krona/solvers/flow/solver.hpp>` and link `krona::solver_flow` in a bui
 
 ## 1. Ownership and inputs
 
-The solver owns the block sparsity pattern, the BSR matrix with $5\times5$ blocks, the linear solver, the RHS and increment, the residual workspace, the halo exchanges, and any limiter factors. The caller allocates the state and gradient fields and gives the solver writable packs of their components. `fields::pack()` can combine separate allocations in the same memory space. Keep those allocations disjoint and keep them, the mesh storage, and the partition communicator alive for the life of the solver.
+The solver owns the block sparsity pattern, the BSR matrix with $5\times5$ blocks, the linear solver, the RHS and increment, the residual workspace, the halo exchanges, and any limiter factors. The caller allocates the state fields and any standalone gradient workspace and gives the solver writable packs. The solver computes the gradient workspace from the current primitives before each residual evaluation that needs it. `fields::pack()` can combine separate allocations in the same memory space. Keep those allocations disjoint and keep them, the mesh storage, and the partition communicator alive for the life of the solver.
 
 | Pack | Component order | Type and extent |
 | --- | --- | --- |
@@ -86,10 +86,10 @@ const auto result = solver.solve_steady(boundary);
 
 ## 4. One pseudo-time iteration
 
-1. **Prepare face data.** Exchange primitive ghosts. Fill the physical-face samples when the gradient operator or cell limiter needs them. In viscous mode, use the first gradient to correct the boundary samples and recompute the gradient once. For quadratic convection, fit the owned gradients and Hessians using the current primitive cell fields. Compute any cell limiter factors and exchange the active derivatives and factors before assembling interface fluxes. The viscous operator uses the unlimited standalone gradients.
-2. **Assemble the spatial residual.** The residual $R$ is the negative sum of the area-integrated outward fluxes on each owned cell. The Euler operator uses the selected flux and reconstruction. On physical faces quadratic uses its fitted polynomial, linear and MUSCL extrapolate a linear trace, and TVD uses the owner-cell value. The boundary manager supplies the exterior state. The viscous operator adds its contribution when enabled.
-3. **Assemble the compact Jacobian.** Differentiate the outward flux sum with an approximate stencil. The Euler inner blocks use cell-centred frozen Rusanov even when the residual uses another flux. On symmetry faces and slip walls with zero normal wall velocity, the Euler boundary blocks use the analytic derivative of the reflected Rusanov flux for an ideal gas. Other Euler boundary blocks use finite differences of the configured numerical flux. Both paths hold the reconstruction increment fixed. The viscous operator adds its compact blocks with frozen transport coefficients and uses the default wall linearization policy.
-4. **Solve for and apply the correction.** Add the pseudo-time diagonal, solve from a zero increment, and apply the relaxed conservative update. Recover the owned primitive variables from the updated conservative state.
+1. **Prepare cell fields.** Exchange primitive ghosts and fill the boundary samples required by the gradient operator or the limiter. In viscous mode, use the first gradient to correct the boundary samples, then recompute the gradient once. For quadratic convection, fit the owned gradients and Hessians from the primitive cell fields.
+2. **Prepare the face reconstruction.** Select the inner and boundary traces, compute any limiter factors and exchange the active derivatives and factors. The viscous operator uses the unlimited standalone gradients.
+3. **Evaluate the residual.** Accumulate the signed Euler, viscous and physical time contributions, convert them to the linear RHS and measure its norm. On boundary faces, quadratic uses its fitted polynomial, linear and MUSCL extrapolate a linear trace, and TVD uses the owner-cell value. The boundary manager supplies the exterior state.
+4. **Update when needed.** Assemble the compact Jacobian and add the time diagonals. The Euler inner blocks use cell-centred frozen Rusanov. The boundary blocks use the boundary reconstruction from the residual, evaluated at the centroid. Symmetry faces and slip walls with zero normal wall velocity use the analytic reflected Rusanov derivative for an ideal gas. Other Euler boundary faces use finite differences. Both hold the reconstruction increment fixed. The viscous blocks use frozen transport coefficients and the default wall linearization. Solve from a zero increment, apply the relaxed conservative correction and recover the owned primitive variables.
 
 The solver owns one [diagnostic status](../diagnostics/diagnostics.md) for physical boundary preparation, Euler fluxes, viscous fluxes and time contributions. During field preparation, it checks each batch of boundary samples before using them for gradients or limiter bounds. It opens a new batch on the same status before assembling the residual and checks it after assembly, before the linear solve. An iteration that skips the Jacobian still checks its residual.
 
@@ -132,27 +132,18 @@ The five reported equation norms are global Euclidean norms of the stored linear
 
 The overload `solve_steady(boundary, observe)` calls the host callback on every rank with the zero-based evaluation index and an `IterationResult`. Use the callback for diagnostics. Keep any collective calls in the callback matched across ranks. For evaluations that update the state, the callback runs after the update, and its residual still describes the input iterate. The final report has an empty `linear_iterations` value. Euler reconstruction and Riemann fallback counters are local to each rank.
 
-Enable `Options::measure_iteration_time` for per-rank phase timings in seconds. They cover field preparation, residual, Jacobian, linear solve, and state update. Total time excludes the callback. The app reduces each duration by maximum across ranks and prints milliseconds.
+Enable `Options::measure_iteration_time` for per-rank phase timings in seconds. They cover field preparation, residual, Jacobian, linear solve, and state update. Field preparation includes limiter work and the exchange of derivatives and factors. Total time excludes the callback. The app reduces each duration by maximum across ranks and prints milliseconds.
 
 See [the Euler operator](../transport/transport-euler.md) and [the viscous operator](../transport/transport-viscous.md) for their residual and linearization contracts. For the trace inputs and how the solver's limiter factors are computed, see [reconstruction](../numerics/numerics-reconstruction.md#3-prepare-and-use-cell-factors).
 
 ## 6. Advance a physical time step
 
-Set `options.time = fs::TimeOptions{krona::transport::compressible::TimeScheme::Bdf2, dt}`
-before constructing the solver. After initializing the two owned state packs,
-call `solver.initialize_history(initial_time)` once and then call
-`solver.advance(boundary)` for each physical step. The caller chooses the number
-of steps. The result reports the accepted time, the scheme used, and the
-convergence report of the inner solve.
+Set `options.time = fs::TimeOptions{krona::transport::compressible::TimeScheme::Bdf2, dt}` before constructing the solver. After initializing the two owned state packs, call `solver.initialize_history(initial_time)` once and then call `solver.advance(boundary)` for each physical step. The caller chooses the number
+of steps. The result reports the accepted time, the scheme used, and the convergence report of the inner solve.
 
-Backward Euler stores one accepted conservative layer. BDF2 stores two and
-starts with Backward Euler when only one layer is available. In each inner
-iteration the boundary samples, Euler and viscous residuals, and boundary
-Jacobian use the same new physical time. The trial conservative state changes
-during the inner solve, while the accepted layers are fixed.
+Backward Euler stores one accepted conservative layer. BDF2 stores two and starts with Backward Euler when only one layer is available. In each inner iteration the boundary samples, Euler and viscous residuals, and boundary Jacobian use the same new physical time. The trial conservative state changes during the inner solve, while the accepted layers are fixed. 
 
-With weights $w_j$ from the selected derivative and $U^*$ the current guess at
-the new time, the correction equation is
+With weights $w_j$ from the selected derivative and $U^*$ the current guess at the new time, the correction equation is
 
 $$
 \left[J + \left(\frac{V}{\Delta	au} + w_0 V\right)I_5\right]\delta U
@@ -160,10 +151,4 @@ $$
 R(U^*,t^{n+1}) - V\left(w_0U^* + \sum_{j\ge 1}w_jU^{n+1-j}\right).
 $$
 
-The transient operator adds the physical residual and assembles the combined
-diagonal using the local pseudo-time coefficient. The final norm measures the
-equation on the new time level. It excludes the pseudo-time regularization.
-Reaching the pseudo-time update limit accepts the last valid iterate and reports
-`converged == false`. A detected invalid state, nonfinite residual or failed
-linear solve still aborts the calculation. Temporal-order studies require the
-inner algebraic error to be small relative to the time-discretization error.
+The transient operator adds the physical residual and assembles the combined diagonal using the local pseudo-time coefficient. The final norm measures the equation on the new time level. It excludes the pseudo-time regularization. Reaching the pseudo-time update limit accepts the last valid iterate and reports `converged == false`. A detected invalid state, nonfinite residual or failed linear solve still aborts the calculation. Temporal-order studies require the inner algebraic error to be small relative to the time-discretization error.
