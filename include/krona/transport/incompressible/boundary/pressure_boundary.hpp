@@ -33,53 +33,45 @@ struct OutletPressureProfile {
 /// @brief Overwrites `VelocityInlet` pressure boundary slots with linear extrapolation `p_O + dot(grad(p)_O, f - c_O)`.
 /// @tparam Space Memory space of the borrowed boundary geometry.
 /// @tparam Real Floating-point arithmetic type.
-/// @tparam CondReal Scalar type configured on the physical boundary manager.
-/// @tparam Condition Concrete physical condition stored on the active patch.
 /// @tparam PressureView Writable extended rank-one pressure view.
 /// @tparam GradP Device-callable cell pressure-gradient reader covering owned cells.
 /// @tparam Flags Writable device flags for `DiagnosticGroup`.
-template<class Space, class Real, class CondReal, class Condition,
-         class PressureView, class GradP, class Flags>
+template<class Space, class Real, class PressureView, class GradP, class Flags>
 struct ExtrapolateInletPressureKernel {
     boundary::GeometryView<Space> geometry; ///< Borrowed mesh boundary geometry.
-    LocalIndex n_own;                       ///< Number of owned cells on this rank.
-    PressureView pressure;                  ///< Extended scalar pressure field updated on inlet slots.
-    GradP grad_p;                           ///< Cell pressure-gradient reader covering `[0, n_own)`.
-    Flags flags;                            ///< Batch diagnostics.
-    Real time;                              ///< Evaluation time.
+    LocalIndex n_own;                      ///< Number of owned cells on this rank.
+    PressureView pressure;                 ///< Extended scalar pressure field updated on inlet slots.
+    GradP grad_p;                          ///< Cell pressure-gradient reader covering `[0, n_own)`.
+    Flags flags;                           ///< Batch diagnostics.
+    Real time;                             ///< Evaluation time.
 
     /// @brief Updates `pressure(c.extended_index)` on `VelocityInlet` faces only.
     /// @param face Local boundary face index.
     KOKKOS_INLINE_FUNCTION void operator()(LocalIndex face) const {
-        using Numeric = boundary::physical::condition_type_t<std::remove_cvref_t<Condition>>;
-        if constexpr (std::is_same_v<Numeric, boundary::physical::VelocityInlet<CondReal>>) {
-            using Storage = typename PressureView::non_const_value_type;
-            const auto c = geometry.template context<Real>(face, time);
-            if (c.owner < 0 || c.owner >= n_own) {
-                flags.set(AssemblyFlag::BadBoundary);
-                return;
-            }
-            const std::size_t o = static_cast<std::size_t>(c.owner);
-            const auto g = grad_p(o);
-            const math::Vector3<Real> gp{
-                static_cast<Real>(g[0]), static_cast<Real>(g[1]), static_cast<Real>(g[2])};
-            const math::Vector3<Real> df{
-                static_cast<Real>(geometry.face_x(static_cast<std::size_t>(face))) -
-                    static_cast<Real>(geometry.cell_x(o)),
-                static_cast<Real>(geometry.face_y(static_cast<std::size_t>(face))) -
-                    static_cast<Real>(geometry.cell_y(o)),
-                static_cast<Real>(geometry.face_z(static_cast<std::size_t>(face))) -
-                    static_cast<Real>(geometry.cell_z(o))};
-            const Real p_face = static_cast<Real>(pressure(o)) + gp.dot(df);
-            const Storage stored = static_cast<Storage>(p_face);
-            if (!Kokkos::isfinite(p_face) || !Kokkos::isfinite(stored)) {
-                flags.set(AssemblyFlag::BadSystem);
-                return;
-            }
-            pressure(c.extended_index) = stored;
-        } else {
-            (void)face;
+        using Storage = typename PressureView::non_const_value_type;
+        const auto c = geometry.template context<Real>(face, time);
+        if (c.owner < 0 || c.owner >= n_own) {
+            flags.set(AssemblyFlag::BadBoundary);
+            return;
         }
+        const std::size_t o = static_cast<std::size_t>(c.owner);
+        const auto g = grad_p(o);
+        const math::Vector3<Real> gp{
+            static_cast<Real>(g[0]), static_cast<Real>(g[1]), static_cast<Real>(g[2])};
+        const math::Vector3<Real> df{
+            static_cast<Real>(geometry.face_x(static_cast<std::size_t>(face))) -
+                static_cast<Real>(geometry.cell_x(o)),
+            static_cast<Real>(geometry.face_y(static_cast<std::size_t>(face))) -
+                static_cast<Real>(geometry.cell_y(o)),
+            static_cast<Real>(geometry.face_z(static_cast<std::size_t>(face))) -
+                static_cast<Real>(geometry.cell_z(o))};
+        const Real p_face = static_cast<Real>(pressure(o)) + gp.dot(df);
+        const Storage stored = static_cast<Storage>(p_face);
+        if (!Kokkos::isfinite(p_face) || !Kokkos::isfinite(stored)) {
+            flags.set(AssemblyFlag::BadSystem);
+            return;
+        }
+        pressure(c.extended_index) = stored;
     }
 };
 
@@ -236,13 +228,18 @@ void extrapolate_inlet_pressure_async(
         detail::validate_gradients<Exec>(grad_p, owned);
 
         const auto flags = status.template device_flags<DiagnosticGroup>(exec);
-        const auto geometry = boundary.geometry_view();
+        const detail::ExtrapolateInletPressureKernel<Space, Real, PressureView, GradP, decltype(flags)> kernel{
+            boundary.geometry_view(), static_cast<LocalIndex>(owned), pressure, grad_p, flags, time};
+
+        // Plain and profiled velocity inlets share the same device kernel.
+        const auto launch = [&](boundary::PatchRange range) {
+            Kokkos::parallel_for("incompressible/extrapolate_inlet_pressure", Policy(exec, range.begin, range.end),
+                                 kernel);
+        };
         boundary.for_each_patch([&](boundary::PatchRange range, const auto& condition) {
             using C = std::remove_cvref_t<decltype(condition)>;
             if constexpr (std::is_same_v<boundary::physical::condition_type_t<C>, boundary::physical::VelocityInlet<Real>>) {
-                Kokkos::parallel_for("incompressible/extrapolate_inlet_pressure", Policy(exec, range.begin, range.end),
-                    detail::ExtrapolateInletPressureKernel<Space, Real, Real, C, PressureView, GradP, decltype(flags)>{
-                        geometry, static_cast<LocalIndex>(owned), pressure, grad_p, flags, time});
+                launch(range);
             }
         });
     });
