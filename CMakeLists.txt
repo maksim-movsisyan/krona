@@ -811,6 +811,9 @@ krona_interface(transport_scalar krona::transport_scalar_config krona::transport
                 krona::transport_scalar_convection krona::transport_transient
                 krona::mesh_device krona::fields krona::boundary_scalar krona::halo krona::mpi)
 
+krona_interface(transport_turbulence_boundary krona::transport_turbulence
+                krona::boundary_physical krona::transport_scalar_convection)
+
     #========================= 
     #=== VISCOUS TRANSPORT ===
     #=========================
@@ -861,6 +864,7 @@ krona_interface(transport_incompressible
 if(NOT KRONA_LINALG_BACKEND STREQUAL "NONE")
     krona_interface(solver_scalar krona::transport_scalar krona::time_derivative krona::linalg krona::mesh_host
                     krona::face_quadrature)
+    krona_interface(solver_turbulence krona::solver_scalar krona::transport_turbulence_boundary)
     krona_interface(solver_incompressible krona::transport_incompressible_config
                     krona::transport_incompressible krona::transport_scalar
                     krona::solver_scalar krona::time_derivative krona::linalg krona::mesh_host
