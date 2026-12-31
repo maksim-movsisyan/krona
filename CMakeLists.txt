@@ -543,10 +543,26 @@ endif()
 #==================================================================
 #==================================================================
 #==================================================================
-    #================================
-    #=== CONFIGURATION FILE UTILS ===
-    #================================
-    krona_interface(toml_config krona::tomlplusplus)
+
+#================================
+#=== CONFIGURATION FILE UTILS ===
+#================================
+krona_interface(toml_config krona::tomlplusplus krona::mpi)
+
+add_library(krona_configuration STATIC
+    src/configuration/document.cpp
+    src/configuration/section.cpp
+    src/configuration/value.cpp
+    src/configuration/error.cpp)
+add_library(krona::configuration ALIAS krona_configuration)
+krona_public_headers(krona_configuration PUBLIC)
+target_compile_features(krona_configuration PUBLIC cxx_std_20)
+target_link_libraries(krona_configuration PRIVATE krona::tomlplusplus krona::warnings)
+
+add_library(krona_configuration_mpi STATIC src/configuration/file.cpp)
+add_library(krona::configuration_mpi ALIAS krona_configuration_mpi)
+krona_public_headers(krona_configuration_mpi PUBLIC)
+target_link_libraries(krona_configuration_mpi PUBLIC krona::configuration krona::mpi PRIVATE krona::warnings)
 
 
     #=======================
@@ -683,6 +699,7 @@ krona_interface(halo krona::execution krona::mpi krona::mesh_device krona::field
     #======================
     #=== LINEAR ALGEBRA ===
     #======================
+krona_interface(linalg_options krona::build_config)
 add_library(krona_linalg_graph STATIC src/linalg/mesh_adapter.cpp)
 add_library(krona::linalg_graph ALIAS krona_linalg_graph)
 krona_public_headers(krona_linalg_graph PUBLIC)
@@ -694,7 +711,7 @@ if(NOT KRONA_LINALG_BACKEND STREQUAL "NONE")
     add_library(krona_linalg STATIC)
     add_library(krona::linalg ALIAS krona_linalg)
     krona_public_headers(krona_linalg PUBLIC)
-    target_link_libraries(krona_linalg PUBLIC krona::linalg_graph krona::fields 
+    target_link_libraries(krona_linalg PUBLIC krona::linalg_graph krona::linalg_options krona::fields
                                        PRIVATE krona::warnings)
     if(KRONA_LINALG_BACKEND STREQUAL "TRILINOS")
         target_sources(krona_linalg PRIVATE src/linalg/trilinos/runtime.cpp)
@@ -763,7 +780,16 @@ krona_interface(transport_turbulence krona::viscous krona::fields krona::diagnos
     #=== BOUNDARY CONDITIONS ==========
     #==================================
 krona_interface(boundary_core krona::mesh_device krona::fields krona::mpi krona::math)
+
+add_library(krona_boundary_configuration STATIC src/boundary/configuration.cpp)
+add_library(krona::boundary_configuration ALIAS krona_boundary_configuration)
+krona_public_headers(krona_boundary_configuration PUBLIC)
+target_link_libraries(krona_boundary_configuration
+    PUBLIC krona::configuration krona::mesh_types krona::mpi
+    PRIVATE krona::warnings)
+
 krona_interface(boundary_scalar_ops krona::boundary_core krona::gradient krona::diagnostics)
+krona_interface(boundary_physical_ops krona::boundary_scalar_ops krona::flow)
 
 add_library(krona_boundary_scalar STATIC src/boundary/scalar/config.cpp)
 add_library(krona::boundary_scalar ALIAS krona_boundary_scalar)
@@ -782,7 +808,7 @@ add_library(krona::boundary_physical ALIAS krona_boundary_physical)
 target_compile_features(krona_boundary_physical PUBLIC cxx_std_20)
 krona_public_headers(krona_boundary_physical PUBLIC)
 target_link_libraries(krona_boundary_physical
-    PUBLIC krona::boundary_scalar_ops krona::boundary_config_io krona::flow
+    PUBLIC krona::boundary_physical_ops krona::boundary_config_io
     PRIVATE krona::warnings krona::toml_config)
 
 
@@ -797,32 +823,35 @@ krona_interface(transport_transient krona::transport_assembly krona::time_deriva
     #========================
     #=== SCALAR TRANSPORT ===
     #========================
+# Option types are available even without a linear algebra backend.
+krona_interface(solver_options krona::linalg_options krona::mpi)
+
 add_library(krona_transport_scalar_config STATIC src/transport/scalar/config.cpp)
 add_library(krona::transport_scalar_config ALIAS krona_transport_scalar_config)
 krona_public_headers(krona_transport_scalar_config PUBLIC)
 target_compile_features(krona_transport_scalar_config PUBLIC cxx_std_20)
 target_link_libraries(krona_transport_scalar_config
-    PUBLIC krona::gradient krona::mpi
+    PUBLIC krona::solver_options
     PRIVATE krona::warnings krona::toml_config)
 
-krona_interface(transport_scalar_diffusion krona::transport_balance krona::transport_diffusion krona::mesh_device krona::boundary_scalar krona::gradient krona::mpi krona::diagnostics)
-krona_interface(transport_scalar_convection krona::transport_balance krona::mesh_device krona::boundary_scalar krona::reconstruction_mesh krona::fields krona::mpi krona::diagnostics)
-krona_interface(transport_scalar krona::transport_scalar_config krona::transport_scalar_diffusion
+krona_interface(transport_scalar_diffusion krona::transport_balance krona::transport_diffusion krona::mesh_device krona::boundary_scalar_ops krona::gradient krona::mpi krona::diagnostics)
+krona_interface(transport_scalar_convection krona::transport_balance krona::mesh_device krona::boundary_scalar_ops krona::reconstruction_mesh krona::fields krona::mpi krona::diagnostics)
+krona_interface(transport_scalar krona::transport_scalar_diffusion
                 krona::transport_scalar_convection krona::transport_transient
-                krona::mesh_device krona::fields krona::boundary_scalar krona::halo krona::mpi)
+                krona::mesh_device krona::fields krona::boundary_scalar_ops krona::halo krona::mpi)
 
 krona_interface(transport_turbulence_boundary krona::transport_turbulence
-                krona::boundary_physical krona::transport_scalar_convection)
+                krona::boundary_physical_ops krona::transport_scalar_convection)
 
     #========================= 
     #=== VISCOUS TRANSPORT ===
     #=========================
-krona_interface(transport_viscous krona::transport_assembly krona::viscous krona::boundary_physical krona::flow krona::transport_properties krona::diagnostics)
+krona_interface(transport_viscous krona::transport_assembly krona::viscous krona::boundary_physical_ops krona::flow krona::transport_properties krona::diagnostics)
 
     #=======================
     #=== TRANSPORT EULER ===
     #=======================
-krona_interface(transport_euler krona::transport_assembly krona::boundary_physical krona::flow krona::riemann krona::reconstruction_mesh krona::diagnostics)
+krona_interface(transport_euler krona::transport_assembly krona::boundary_physical_ops krona::flow krona::riemann krona::reconstruction_mesh krona::diagnostics)
 
     #================================
     #=== COMPRESSIBLE FLOW CONFIG ===
@@ -832,7 +861,7 @@ add_library(krona::transport_compressible_config ALIAS krona_transport_compressi
 krona_public_headers(krona_transport_compressible_config PUBLIC)
 target_compile_features(krona_transport_compressible_config PUBLIC cxx_std_20)
 target_link_libraries(krona_transport_compressible_config
-    PUBLIC krona::gradient krona::mpi
+    PUBLIC krona::solver_options
     PRIVATE krona::warnings krona::toml_config)
 
     #================================
@@ -843,7 +872,7 @@ add_library(krona::transport_incompressible_config ALIAS krona_transport_incompr
 krona_public_headers(krona_transport_incompressible_config PUBLIC)
 target_compile_features(krona_transport_incompressible_config PUBLIC cxx_std_20)
 target_link_libraries(krona_transport_incompressible_config
-    PUBLIC krona::gradient krona::mpi
+    PUBLIC krona::solver_options
     PRIVATE krona::warnings krona::toml_config)
 
 krona_interface(transport_incompressible
@@ -852,7 +881,7 @@ krona_interface(transport_incompressible
     krona::transport_scalar_convection
     krona::transport_properties
     krona::viscous
-    krona::boundary_physical
+    krona::boundary_physical_ops
     krona::gradient
     krona::fields
     krona::diagnostics
@@ -862,14 +891,14 @@ krona_interface(transport_incompressible
 #==== SOLVERS =====================================================
 #==================================================================
 if(NOT KRONA_LINALG_BACKEND STREQUAL "NONE")
-    krona_interface(solver_scalar krona::transport_scalar krona::time_derivative krona::linalg krona::mesh_host
+    krona_interface(solver_scalar krona::solver_options krona::transport_scalar krona::time_derivative krona::linalg krona::mesh_host
                     krona::face_quadrature)
     krona_interface(solver_turbulence krona::solver_scalar krona::transport_turbulence_boundary)
-    krona_interface(solver_incompressible krona::transport_incompressible_config
+    krona_interface(solver_incompressible krona::solver_options
                     krona::transport_incompressible krona::transport_scalar
                     krona::solver_scalar krona::time_derivative krona::linalg krona::mesh_host
                     krona::face_quadrature)
-    krona_interface(solver_compressible krona::transport_compressible_config krona::transport_euler
+    krona_interface(solver_compressible krona::solver_options krona::transport_euler
                     krona::transport_viscous krona::transport_transient krona::flow krona::gradient krona::halo krona::linalg krona::mesh_host
                     krona::face_quadrature)
 endif()
@@ -898,7 +927,7 @@ if(KRONA_BUILD_APPLICATIONS)
     #====================================================
     if(NOT KRONA_LINALG_BACKEND STREQUAL "NONE")
         add_library(krona_solver_cli STATIC apps/solver_cli.cpp)
-        target_link_libraries(krona_solver_cli PUBLIC krona::linalg krona::toml_config PRIVATE krona::warnings)
+        target_link_libraries(krona_solver_cli PUBLIC krona::linalg PRIVATE krona::toml_config krona::warnings)
         add_subdirectory(apps/scalar_transport)
         add_subdirectory(apps/compressible_solver)
         add_subdirectory(apps/incompressible_solver)
