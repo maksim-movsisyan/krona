@@ -12,8 +12,8 @@ foreach(case IN ITEMS defaults overrides coupled)
         CASE "${case}" LABELS "solvers;options;config" SERIAL)
 endforeach()
 
-set(invalid_options zero_tolerances unsupported_limiter unknown_scheme)
-set(messages "at least one nonzero value" "cell_limiter" "scheme")
+set(invalid_options zero_tolerances unsupported_limiter unknown_scheme flow_tags thermal_tags)
+set(messages "at least one nonzero value" "cell_limiter" "scheme" "unexpected key 'mpi'" "unexpected key 'gradient_tag'")
 foreach(case message IN ZIP_LISTS invalid_options messages)
     krona_add_expect_failure_test(NAME "solvers.options.config.${case}" TARGET krona_test_solver_config
         CASE "${case}" EXPECT "${message}" REQUIRE_FATAL_PREFIX "[KRONA fatal]"

@@ -1,6 +1,6 @@
 #include <krona/mesh/generation/config.hpp>
 
-#include <krona/toml_config/file.hpp>
+#include <krona/configuration/broadcast.hpp>
 #include <krona/toml_config/toml.hpp>
 
 #include <array>
@@ -137,7 +137,7 @@ void read_mesh(const toml::table &root, GeneratorConfig &result) {
 GeneratorConfig parse_generator_config(const std::string &path, mpi::CommView comm) noexcept {
     return mpi::guarded([&] {
         // Only the master accesses the file; every rank decodes identical text.
-        const auto text = toml_config::read_broadcast(path, comm);
+        const auto text = configuration::read_broadcast(path, comm);
         const toml_config::TomlReader reader{"Mesh generator"};
         return decode(reader.parse_text(text, path));
     });

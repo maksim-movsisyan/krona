@@ -44,8 +44,6 @@ backflow = -0.5
 relaxation = 0.75
 absolute_tolerance = 0.25
 relative_tolerance = 0.0625
-field_tag = 211
-gradient_tag = 212
 [flow.turbulence.reconstruction]
 method = "linear"
 [flow.linear_solver.nu_tilde]
@@ -57,7 +55,7 @@ maximum_iterations = 37
     const auto& equation = sa.solver.scalar;
     check(equation.outer.relaxation == 0.75 && equation.linear.maximum_iterations == 37, "solver settings");
     check(sa.solver.absolute_tolerance == 0.25 && sa.solver.relative_tolerance == 0.0625, "stopping criteria");
-    check(equation.field_tag == 211 && equation.gradient_tag == 212, "MPI tags");
+    check(equation.field_tag == 111 && equation.gradient_tag == 112, "default SA tags");
     check(equation.reconstruction.method == numerics::reconstruction::Method::Linear, "linear reconstruction");
     const auto restart = parse_config("[flow.initial]\nsnapshot='saved.h5'\n[flow.turbulence]\nmodel='sa_neg'");
     check(restart.turbulence->wall_distance == mesh::host::WallDistanceMethod::Geometric, "geometric default");
@@ -77,7 +75,7 @@ void reject_restart(const Exec&) {
     (void)parse_config("[flow.initial]\nnu_tilde=0\nsnapshot='saved.h5'\n[flow.turbulence]\nmodel='sa_neg'");
 }
 
-/// @brief Rejects collisions between thermal and SA halo tags.
+/// @brief Rejects an attempt to configure an SA halo tag in TOML.
 void reject_tags(const Exec&) {
     (void)parse_config("[flow.thermal]\nheat_capacity=1\nconductivity=1\n[flow.initial]\nnu_tilde=0\n"
                        "[flow.turbulence]\nmodel='sa_neg'\nfield_tag=102");

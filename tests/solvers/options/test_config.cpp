@@ -3,7 +3,9 @@
 #include <krona/transport/incompressible/config.hpp>
 #include <krona/transport/scalar/config.hpp>
 
+#include <algorithm>
 #include <array>
+#include <vector>
 
 namespace {
 using namespace krona;
@@ -98,6 +100,22 @@ restart_length=13
     check(temperature.linear.restart_length == 13 && temperature.field_tag == 101 && sa.field_tag == 111,
           "per-equation controls");
     check_linear(sa.linear, solvers::turbulence::Options{}.scalar.linear);
+    const auto flow_tags = config.solver.mpi_tags();
+    std::vector tags(flow_tags.begin(), flow_tags.end());
+    tags.insert(tags.end(), {temperature.field_tag, temperature.gradient_tag, sa.field_tag, sa.gradient_tag});
+    std::sort(tags.begin(), tags.end());
+    check(tags.front() >= 0 && std::adjacent_find(tags.begin(), tags.end()) == tags.end(),
+          "SIMPLE, thermal and turbulence halo tags must be distinct");
+}
+
+/// @brief Rejects a flow halo override in an input file.
+void flow_tags(mpi::CommView) {
+    (void)transport::incompressible::parse_config("[flow.mpi]\nvelocity_tag=9");
+}
+
+/// @brief Rejects a thermal halo override in an input file.
+void thermal_tags(mpi::CommView) {
+    (void)transport::incompressible::parse_config("[flow.thermal]\nheat_capacity=1\nconductivity=1\ngradient_tag=23");
 }
 
 /// @brief Rejects two explicit zero tolerances.
@@ -124,6 +142,7 @@ int main(int argc, char** argv) {
     using krona::test::host::Case;
     const std::array cases{Case{"defaults", defaults}, Case{"overrides", overrides}, Case{"coupled", coupled},
                            Case{"zero_tolerances", zero_tolerances}, Case{"unsupported_limiter", unsupported_limiter},
-                           Case{"unknown_scheme", unknown_scheme}};
+                           Case{"unknown_scheme", unknown_scheme}, Case{"flow_tags", flow_tags},
+                           Case{"thermal_tags", thermal_tags}};
     return krona::test::host::run(argc, argv, "solvers.options.config", cases);
 }

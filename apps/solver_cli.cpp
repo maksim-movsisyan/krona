@@ -2,7 +2,7 @@
 
 #include <krona/linalg/runtime.hpp>
 #include <krona/mpi/collectives.hpp>
-#include <krona/toml_config/file.hpp>
+#include <krona/configuration/broadcast.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -155,11 +155,11 @@ void print_error(const Program& app, const ParseResult& result, std::FILE* strea
 void broadcast_options(Options& options, mpi::CommView comm, bool allow_field) {
     auto verbosity = static_cast<int>(options.verbosity);
     mpi::broadcast(comm, verbosity);
-    toml_config::broadcast(options.mesh, comm);
-    toml_config::broadcast(options.config, comm);
-    toml_config::broadcast(options.boundary, comm);
-    toml_config::broadcast(options.output_directory, comm);
-    if (allow_field) toml_config::broadcast(options.field, comm);
+    configuration::broadcast(options.mesh, comm);
+    configuration::broadcast(options.config, comm);
+    configuration::broadcast(options.boundary, comm);
+    configuration::broadcast(options.output_directory, comm);
+    if (allow_field) configuration::broadcast(options.field, comm);
     options.verbosity = static_cast<Verbosity>(verbosity);
 }
 

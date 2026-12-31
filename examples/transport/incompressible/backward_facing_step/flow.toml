@@ -98,8 +98,6 @@ preconditioner_update_every = 1                         # Matrix revisions betwe
 # source = 0.0                                          # Uniform volumetric heat source in W/m^3. Default: 0.0.
 # iterations = 1                                        # Deferred outer updates (needs high-order or nonorthogonal). Default: 1.
 # relaxation = 1.0                                      # Deferred outer relaxation in (0, 1]. Default: 1.0.
-# field_tag = 101                                       # Temperature halo tag (distinct from flow.mpi). Default: 101.
-# gradient_tag = 102                                    # Temperature gradient halo tag (distinct from flow.mpi). Default: 102.
 #
 # [flow.thermal.reconstruction]
 # method = "first_order"                                # Same choices and conditional keys as flow.numerics.reconstruction.
@@ -122,16 +120,6 @@ preconditioner_update_every = 1                         # Matrix revisions betwe
 # relative_tolerance = 1e-10                            # Defaults to max(1e-10, 1024 * epsilon of AccumulationReal).
 absolute_tolerance = 0.0                                # Absolute tolerance for pure-Neumann global mass balance. Default: 0.0.
 fail_on_incompatible = true                             # Abort if an unanchored pressure system is incompatible. Default: true.
-
-[flow.mpi]
-velocity_tag = 91                                       # Velocity halo. Default: 91.
-pressure_tag = 92                                       # Static pressure halo. Default: 92.
-pressure_correction_tag = 93                            # Pressure correction halo. Default: 93.
-diffusivity_tag = 94                                    # Momentum coefficient ratio d_P halo. Default: 94.
-pressure_gradient_tag = 95                              # Static pressure gradient halo. Default: 95.
-pressure_correction_gradient_tag = 96                   # Pressure correction gradient halo. Default: 96.
-velocity_derivative_tag = 97                            # Velocity gradients, quadratic fits, and limiters. Default: 97.
-pressure_pin_tag = 98                                   # Pure-Neumann pressure pin mask. Default: 98.
 
 [flow.output]
 gradients = false                                       # Save Cartesian derivatives on cells and boundary faces.

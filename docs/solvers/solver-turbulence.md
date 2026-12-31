@@ -114,8 +114,6 @@ wall_distance = "geometric"
 relaxation = 0.7
 relative_tolerance = 1e-6
 absolute_tolerance = 1e-12
-field_tag = 111
-gradient_tag = 112
 
 [flow.turbulence.reconstruction]
 method = "first_order"
@@ -140,7 +138,7 @@ Every cell must have a finite positive distance.
 SA shares the flow's gradient scheme, diffusion geometry, nonorthogonal correction and time controls.
 Its own reconstruction defaults to first order. The relaxation factor defaults to 1 and must be in (0, 1].
 The relative tolerance must be in [0, 1) and the absolute tolerance must be nonnegative.
-Keep the halo tags separate from the temperature tags when running both equations.
+The application uses the C++ halo tag defaults for both equations.
 Temperature keeps the specified conductivity. The application does not add turbulent heat transport.
 
 For a restart replace the entire initial table with

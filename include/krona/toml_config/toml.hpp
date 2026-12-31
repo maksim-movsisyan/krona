@@ -1,30 +1,17 @@
 #pragma once
 
+#include <krona/configuration/value.hpp>
 #include <krona/mpi/error.hpp>
-
-#if __has_include(<toml++/toml.hpp>)
-#include <toml++/toml.hpp>
-#elif __has_include(<toml++/toml.h>)
-#include <toml++/toml.h>
-#elif __has_include(<toml.hpp>)
-#include <toml.hpp>
-#else
-#error "Configuration parsing requires toml++"
-#endif
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <initializer_list>
-#include <limits>
-#include <sstream>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 
 namespace krona::toml_config {
@@ -51,14 +38,8 @@ public:
     /// @param source Optional source name (for example, a file path) shown in parse diagnostics.
     /// @return Parsed root table.
     [[nodiscard]] toml::table parse_text(std::string_view text, std::string_view source = {}) const noexcept {
-        return mpi::guarded([&]() -> toml::table {
-#if TOML_EXCEPTIONS
-            return toml::parse(text, source);
-#else
-            auto result = toml::parse(text, source);
-            if (!result) parse_error(result.error());
-            return std::move(result).table();
-#endif
+        return mpi::guarded([&] {
+            return configuration::detail::parse_toml([&] { return toml::parse(text, source); });
         });
     }
 
@@ -68,14 +49,8 @@ public:
     /// @param file Path to the TOML file.
     /// @return Parsed root table.
     [[nodiscard]] toml::table parse_file(const std::filesystem::path& file) const noexcept {
-        return mpi::guarded([&]() -> toml::table {
-#if TOML_EXCEPTIONS
-            return toml::parse_file(file.string());
-#else
-            auto result = toml::parse_file(file.string());
-            if (!result) parse_error(result.error());
-            return std::move(result).table();
-#endif
+        return mpi::guarded([&] {
+            return configuration::detail::parse_toml([&] { return toml::parse_file(file.string()); });
         });
     }
 
@@ -146,9 +121,7 @@ public:
     /// @param key Key name to look up.
     /// @return String value stored at `key`.
     [[nodiscard]] std::string string(const toml::table& t, std::string_view key) const {
-        const auto value = t[key].value<std::string>();
-        if (!value) expected(key, "a string");
-        return *value;
+        return read_value<std::string>(t, key);
     }
 
     /// @brief Reads an optional string, returning `fallback` only when `key` is absent.
@@ -184,11 +157,7 @@ public:
     /// @param key Key name to look up.
     /// @return Finite numeric value converted to `double`.
     [[nodiscard]] double number(const toml::table& t, std::string_view key) const {
-        const auto node = t[key];
-        const auto value = node.value<double>();
-        if (!node.is_number() || !value || !std::isfinite(*value))
-            expected(key, "a finite number");
-        return *value;
+        return read_value<double>(t, key);
     }
 
     /// @brief Reads an optional finite number, returning `fallback` only when `key` is absent.
@@ -215,9 +184,7 @@ public:
     /// @param key Key name to look up.
     /// @return Boolean value stored at `key`.
     [[nodiscard]] bool boolean(const toml::table& t, std::string_view key) const {
-        const auto value = t[key].value<bool>();
-        if (!value) expected(key, "a boolean");
-        return *value;
+        return read_value<bool>(t, key);
     }
 
     /// @brief Reads an optional TOML boolean, returning `fallback` only when `key` is absent.
@@ -236,18 +203,7 @@ public:
     /// @return Integer value converted to `T` after range checking.
     template<std::integral T = std::int64_t> requires (!std::same_as<T, bool>)
     [[nodiscard]] T integer(const toml::table& t, std::string_view key) const {
-        const auto node = t[key];
-        const auto value = node.value<std::int64_t>();
-        if (!node.is_integer() || !value)
-            expected(key, "an integer in the destination type's range");
-        if constexpr (std::is_unsigned_v<T>) {
-            if (*value < 0 || static_cast<std::uint64_t>(*value) > std::numeric_limits<T>::max())
-                expected(key, "an integer in the destination type's range");
-        } else {
-            if (*value < std::numeric_limits<T>::lowest() || *value > std::numeric_limits<T>::max())
-                expected(key, "an integer in the destination type's range");
-        }
-        return static_cast<T>(*value);
+        return read_value<T>(t, key);
     }
 
     /// @brief Reads an optional integer, returning `fallback` only when `key` is absent.
@@ -281,17 +237,7 @@ public:
     /// @return Fixed-size array of `N` finite `double` values.
     template<std::size_t N = 3>
     [[nodiscard]] std::array<double, N> vector(const toml::table& t, std::string_view key) const {
-        const auto& values = array(t, key);
-        if (values.size() != N)
-            expected(key, "an array of " + std::to_string(N) + " finite numbers");
-        std::array<double, N> result{};
-        for (std::size_t i = 0; i < N; ++i) {
-            const auto value = values[i].value<double>();
-            if (!values[i].is_number() || !value || !std::isfinite(*value))
-                error("'" + std::string{key} + "[" + std::to_string(i) + "]' must be a finite number");
-            result[i] = *value;
-        }
-        return result;
+        return read_value<std::array<double, N>>(t, key);
     }
 
     /// @brief Reads an optional array of `N` finite numbers, returning `fallback` only when `key` is absent.
@@ -338,12 +284,20 @@ private:
         error("'" + std::string{key} + "' must be " + std::string{type});
     }
 
-    /// @brief Formats a `toml::parse_error` (used when `TOML_EXCEPTIONS` is disabled) and aborts.
-    /// @param cause Parse error returned by `toml++`.
-    [[noreturn]] void parse_error(const toml::parse_error& cause) const {
-        std::ostringstream message;
-        message << cause;
-        error(message.str());
+    /// @brief Shares scalar and array conversions with the document reader.
+    /// @tparam T Destination type.
+    /// @param table Table being decoded.
+    /// @param key Required key.
+    /// @return Checked value.
+    template<class T>
+    [[nodiscard]] T read_value(const toml::table& table, std::string_view key) const {
+        const auto* node = table.get(key);
+        if (!node) error("missing required parameter '" + std::string{key} + "'");
+        try {
+            return configuration::detail::Decoder<T>::read(*node, key);
+        } catch (const configuration::Error& failure) {
+            error(failure.what());
+        }
     }
 
     /// @brief Ensures `value` is non-empty and contains no embedded NUL byte.

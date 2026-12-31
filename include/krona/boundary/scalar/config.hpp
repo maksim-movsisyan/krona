@@ -6,7 +6,16 @@
 #include <filesystem>
 #include <string_view>
 
+namespace krona::configuration { class Table; }
+
 namespace krona::boundary::scalar {
+
+/// @brief Reads one scalar from an already parsed boundary document.
+/// @details Checks only the selected field on each patch. Local errors throw configuration::Error.
+/// @param root Boundary document root, shared with other field readers.
+/// @param field Literal name of the scalar to select.
+/// @return Owning conditions for the selected field.
+[[nodiscard]] Configuration parse_config(const configuration::Table& root, std::string_view field);
 
 /// @brief Parses one scalar field's conditions from TOML text on the calling rank.
 /// @param text Contents of the configuration file.

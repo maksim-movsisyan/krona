@@ -1,12 +1,10 @@
 #include <krona/transport/incompressible/config.hpp>
+#include <krona/configuration/conversion.hpp>
 #include <krona/toml_config/file.hpp>
 #include <krona/toml_config/toml.hpp>
 
-#include <algorithm>
-#include <cmath>
 #include <limits>
 #include <string>
-#include <vector>
 
 namespace krona::transport::incompressible {
 namespace {
@@ -14,21 +12,8 @@ namespace {
 using Quadrature = numerics::face_quadrature::Scheme;
 using numerics::reconstruction::CellLimiter;
 using numerics::reconstruction::RatioLimiter;
+using configuration::checked_real;
 using toml_config::TomlReader;
-
-/// @brief Converts a finite TOML number after checking the range of the destination type.
-/// @tparam Real Floating-point type used by the configured field or provider.
-/// @tparam Value Floating-point type returned by the TOML reader.
-/// @param value Finite number from the TOML reader.
-/// @param field Setting name for the diagnostic.
-/// @param reader Reports values outside the destination type's range.
-/// @return Converted value.
-template<class Real, class Value>
-Real checked_real(Value value, std::string_view field, const TomlReader& reader) {
-    if (std::abs(value) > std::numeric_limits<Real>::max())
-        reader.error(std::string{field} + " is out of range for the configured precision");
-    return static_cast<Real>(value);
-}
 
 /// @brief Reads a Cartesian vector after checking each component's range.
 /// @tparam Real Floating-point type used by the configured field or provider.
@@ -39,9 +24,9 @@ Real checked_real(Value value, std::string_view field, const TomlReader& reader)
 template<class Real>
 std::array<Real, 3> read_vector(const toml::table& table, std::string_view key, const TomlReader& reader) {
     const auto values = reader.vector(table, key);
-    return {checked_real<Real>(values[0], key, reader),
-            checked_real<Real>(values[1], key, reader),
-            checked_real<Real>(values[2], key, reader)};
+    return {checked_real<Real>(values[0], key),
+            checked_real<Real>(values[1], key),
+            checked_real<Real>(values[2], key)};
 }
 
 /// @brief Reads the cell gradient method and its numerical controls.
@@ -239,52 +224,11 @@ void read_compatibility(CompatibilityOptions& options, const toml::table& table,
                       "flow.compatibility");
     const auto relative = reader.number(table, "relative_tolerance", options.relative_tolerance);
     const auto absolute = reader.number(table, "absolute_tolerance", options.absolute_tolerance);
-    constexpr auto limit = std::numeric_limits<AccumulationReal>::max();
-    if (relative < 0 || absolute < 0 || relative > limit || absolute > limit)
+    if (relative < 0 || absolute < 0)
         reader.error("flow.compatibility tolerances must be nonnegative and representable");
-    options.relative_tolerance = static_cast<AccumulationReal>(relative);
-    options.absolute_tolerance = static_cast<AccumulationReal>(absolute);
+    options.relative_tolerance = checked_real<AccumulationReal>(relative, "flow.compatibility.relative_tolerance");
+    options.absolute_tolerance = checked_real<AccumulationReal>(absolute, "flow.compatibility.absolute_tolerance");
     options.fail_on_incompatible = reader.boolean(table, "fail_on_incompatible", options.fail_on_incompatible);
-}
-
-/// @brief Reads the independent tags used by SIMPLE halo exchanges.
-/// @param config Flow and coupled equations whose tags must be distinct.
-/// @param table Halo tags.
-/// @param reader Reads and validates the table.
-void read_mpi(Configuration& config, const toml::table& table, const TomlReader& reader) {
-    auto& options = config.solver;
-    reader.check_keys(table, {"velocity_tag", "pressure_tag", "pressure_correction_tag", "diffusivity_tag",
-                              "pressure_gradient_tag", "pressure_correction_gradient_tag", "velocity_derivative_tag",
-                              "pressure_pin_tag"}, "flow.mpi");
-    options.velocity_tag = reader.integer(table, "velocity_tag", options.velocity_tag);
-    options.pressure_tag = reader.integer(table, "pressure_tag", options.pressure_tag);
-    options.pressure_correction_tag = reader.integer(table, "pressure_correction_tag", options.pressure_correction_tag);
-    options.diffusivity_tag = reader.integer(table, "diffusivity_tag", options.diffusivity_tag);
-    options.pressure_gradient_tag = reader.integer(table, "pressure_gradient_tag", options.pressure_gradient_tag);
-    options.pressure_correction_gradient_tag =
-        reader.integer(table, "pressure_correction_gradient_tag", options.pressure_correction_gradient_tag);
-    options.velocity_derivative_tag = reader.integer(table, "velocity_derivative_tag", options.velocity_derivative_tag);
-    options.pressure_pin_tag = reader.integer(table, "pressure_pin_tag", options.pressure_pin_tag);
-
-    const auto flow_tags = options.mpi_tags();
-    std::vector tags(flow_tags.begin(), flow_tags.end());
-    const auto add_tags = [&](const auto& equation, const std::string& name) {
-        if (!equation) return;
-        const auto field = equation->solver.scalar.field_tag;
-        const auto gradient = equation->solver.scalar.gradient_tag;
-        if (field < 0 || gradient < 0 || field == gradient)
-            reader.error(name + " tags must be nonnegative and distinct");
-        for (const auto tag : tags)
-            if (tag == field || tag == gradient)
-                reader.error(name + " tags must not overlap flow.mpi tags or another equation");
-        tags.push_back(field);
-        tags.push_back(gradient);
-    };
-    add_tags(config.thermal, "flow.thermal");
-    add_tags(config.turbulence, "flow.turbulence");
-    std::sort(tags.begin(), tags.end());
-    if (tags.front() < 0 || std::adjacent_find(tags.begin(), tags.end()) != tags.end())
-        reader.error("flow.mpi tags must be nonnegative and pairwise distinct");
 }
 
 /// @brief Shares the flow time scheme and mesh discretization with a coupled scalar.
@@ -316,17 +260,17 @@ void read_thermal(Configuration& config, const toml::table& flow, const TomlRead
     inherit_flow_options(equation, config.solver);
     const auto& table = reader.table(flow, "thermal");
     reader.check_keys(table, {"heat_capacity", "conductivity", "source", "iterations", "relaxation",
-                              "field_tag", "gradient_tag", "reconstruction"}, "flow.thermal");
+                              "reconstruction"}, "flow.thermal");
     thermal.solver.heat_capacity = checked_real<ComputeReal>(
-        reader.number(table, "heat_capacity"), "flow.thermal.heat_capacity", reader);
+        reader.number(table, "heat_capacity"), "flow.thermal.heat_capacity");
     thermal.conductivity = checked_real<ComputeReal>(reader.number(table, "conductivity"),
-                                                    "flow.thermal.conductivity", reader);
-    thermal.source = checked_real<ComputeReal>(reader.number(table, "source", thermal.source), "flow.thermal.source", reader);
+                                                    "flow.thermal.conductivity");
+    thermal.source = checked_real<ComputeReal>(reader.number(table, "source", thermal.source), "flow.thermal.source");
     if (!(thermal.solver.heat_capacity > 0 && thermal.conductivity > 0))
         reader.error("flow.thermal heat_capacity and conductivity must be positive");
     if (config.initial.snapshot.empty()) {
         config.initial.temperature = checked_real<StorageReal>(
-            reader.number(initial, "temperature", config.initial.temperature), "flow.initial.temperature", reader);
+            reader.number(initial, "temperature", config.initial.temperature), "flow.initial.temperature");
         if (!(config.initial.temperature > 0)) reader.error("flow.initial.temperature must be positive");
     }
 
@@ -340,9 +284,6 @@ void read_thermal(Configuration& config, const toml::table& flow, const TomlRead
         (equation.outer.iterations != 1 || equation.outer.relaxation != 1))
         reader.error("flow.thermal deferred updates require higher-order convection or nonorthogonal correction");
     read_linear(equation.linear, reader.table(linear, "temperature"), reader, "flow.linear_solver.temperature");
-
-    equation.field_tag = reader.integer(table, "field_tag", equation.field_tag);
-    equation.gradient_tag = reader.integer(table, "gradient_tag", equation.gradient_tag);
 }
 
 /// @brief Reads one SA update per flow iteration.
@@ -362,7 +303,7 @@ void read_turbulence(Configuration& config, const toml::table& flow, const TomlR
     inherit_flow_options(equation, config.solver);
     const auto& table = reader.table(flow, "turbulence");
     reader.check_keys(table, {"model", "wall_distance", "inlet", "backflow", "reconstruction", "relaxation",
-                              "relative_tolerance", "absolute_tolerance", "field_tag", "gradient_tag"}, "flow.turbulence");
+                              "relative_tolerance", "absolute_tolerance"}, "flow.turbulence");
     if (reader.nonempty_string(table, "model") != "sa_neg")
         reader.error("flow.turbulence.model must be sa_neg");
     if (!(config.dynamic_viscosity > 0))
@@ -371,22 +312,20 @@ void read_turbulence(Configuration& config, const toml::table& flow, const TomlR
     sa.wall_distance = reader.choice(table, "wall_distance", sa.wall_distance,
                                              {{"geometric", Method::Geometric}, {"graph", Method::Graph}});
     if (config.initial.snapshot.empty())
-        config.initial.nu_tilde = checked_real<StorageReal>(reader.number(initial, "nu_tilde"), "flow.initial.nu_tilde", reader);
+        config.initial.nu_tilde = checked_real<StorageReal>(reader.number(initial, "nu_tilde"), "flow.initial.nu_tilde");
     if (table.contains("inlet"))
-        sa.inlet = checked_real<ComputeReal>(reader.number(table, "inlet"), "flow.turbulence.inlet", reader);
+        sa.inlet = checked_real<ComputeReal>(reader.number(table, "inlet"), "flow.turbulence.inlet");
     if (table.contains("backflow"))
-        sa.backflow = checked_real<ComputeReal>(reader.number(table, "backflow"), "flow.turbulence.backflow", reader);
+        sa.backflow = checked_real<ComputeReal>(reader.number(table, "backflow"), "flow.turbulence.backflow");
     equation.outer.relaxation = reader.number(table, "relaxation", equation.outer.relaxation);
     if (!(equation.outer.relaxation > 0 && equation.outer.relaxation <= 1))
         reader.error("flow.turbulence.relaxation must be in (0, 1]");
     sa.solver.relative_tolerance = checked_real<AccumulationReal>(
-        reader.number(table, "relative_tolerance", sa.solver.relative_tolerance), "flow.turbulence.relative_tolerance", reader);
+        reader.number(table, "relative_tolerance", sa.solver.relative_tolerance), "flow.turbulence.relative_tolerance");
     sa.solver.absolute_tolerance = checked_real<AccumulationReal>(
-        reader.number(table, "absolute_tolerance", sa.solver.absolute_tolerance), "flow.turbulence.absolute_tolerance", reader);
+        reader.number(table, "absolute_tolerance", sa.solver.absolute_tolerance), "flow.turbulence.absolute_tolerance");
     if (sa.solver.relative_tolerance < 0 || sa.solver.relative_tolerance >= 1 || sa.solver.absolute_tolerance < 0)
         reader.error("flow.turbulence needs relative_tolerance in [0, 1) and nonnegative absolute_tolerance");
-    equation.field_tag = reader.integer(table, "field_tag", equation.field_tag);
-    equation.gradient_tag = reader.integer(table, "gradient_tag", equation.gradient_tag);
     read_reconstruction(equation.reconstruction, reader.table(table, "reconstruction"), reader, "flow.turbulence.reconstruction");
     read_linear(equation.linear, reader.table(linear, "nu_tilde"), reader, "flow.linear_solver.nu_tilde");
 }
@@ -398,7 +337,7 @@ void read_turbulence(Configuration& config, const toml::table& flow, const TomlR
 Configuration decode(const toml::table& root, const TomlReader& reader) {
     const auto& flow = reader.table(root, "flow", true);
     reader.check_keys(flow, {"physics", "initial", "numerics", "transport", "time", "simple", "linear_solver",
-                             "compatibility", "mpi", "output", "thermal", "turbulence"}, "flow");
+                             "compatibility", "output", "thermal", "turbulence"}, "flow");
 
     Configuration config;
     auto& solver = config.solver;
@@ -418,7 +357,7 @@ Configuration decode(const toml::table& root, const TomlReader& reader) {
         config.initial.snapshot = reader.nonempty_string(initial, "snapshot");
     } else {
         config.initial.pressure = checked_real<StorageReal>(
-            reader.number(initial, "pressure", config.initial.pressure), "flow.initial.pressure", reader);
+            reader.number(initial, "pressure", config.initial.pressure), "flow.initial.pressure");
         if (initial.contains("velocity"))
             config.initial.velocity = read_vector<StorageReal>(initial, "velocity", reader);
     }
@@ -431,7 +370,7 @@ Configuration decode(const toml::table& root, const TomlReader& reader) {
     solver.transpose_viscous = reader.boolean(transport, "transpose_viscous", solver.transpose_viscous);
     if (viscosity < 0 || solver.bulk_viscosity < 0)
         reader.error("flow.transport viscosities must be nonnegative");
-    config.dynamic_viscosity = checked_real<ComputeReal>(viscosity, "flow.transport.dynamic_viscosity", reader);
+    config.dynamic_viscosity = checked_real<ComputeReal>(viscosity, "flow.transport.dynamic_viscosity");
 
     using Scheme = numerics::time::Scheme;
     const auto& time = reader.table(flow, "time");
@@ -454,7 +393,6 @@ Configuration decode(const toml::table& root, const TomlReader& reader) {
     read_compatibility(solver.compatibility, reader.table(flow, "compatibility"), reader);
     read_thermal(config, flow, reader);
     read_turbulence(config, flow, reader);
-    read_mpi(config, reader.table(flow, "mpi"), reader);
 
     const auto& output = reader.table(flow, "output");
     reader.check_keys(output, {"directory", "every", "gradients"}, "flow.output");
@@ -465,17 +403,16 @@ Configuration decode(const toml::table& root, const TomlReader& reader) {
     return config;
 }
 
+constexpr std::string_view context = "SIMPLE configuration"; ///< Diagnostic label for this input.
+
 } // namespace
 
 Configuration parse_config(std::string_view text) {
-    return mpi::guarded([&] {
-        const TomlReader reader{"SIMPLE configuration"};
-        return decode(reader.parse_text(text), reader);
-    });
+    return toml_config::decode_text(text, context, decode);
 }
 
 Configuration read_config(const std::filesystem::path& file, mpi::CommView comm) {
-    return parse_config(toml_config::read_broadcast(file, comm));
+    return toml_config::decode_file(file, comm, context, decode);
 }
 
 } // namespace krona::transport::incompressible

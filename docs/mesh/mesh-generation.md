@@ -423,7 +423,7 @@ configuration utilities and parallel CGNS/HDF5; it does not link Kokkos.
 
 | File | Responsibility |
 |---|---|
-| `config.hpp` / `config.cpp` | Configuration types and TOML decoding through `config::TomlReader` |
+| `config.hpp` / `config.cpp` | Configuration types and TOML decoding through `toml_config::TomlReader` |
 | `validation.cpp` | Local checks of coordinates, block geometry, grading values and patch names |
 | `vec3.hpp` | Host-only Cartesian point/vector arithmetic |
 | `hex.hpp` | Shared HEXA_8 tables, face axes and perimeter helpers |
@@ -449,7 +449,7 @@ krona::mesh::generation::write("mesh.cgns", config, topology, comm);
 
 | Operation | Inputs and result | Communication |
 |---|---|---|
-| `parse_generator_config(path, comm)` | Returns the same decoded configuration on all ranks; TOML scale is applied to coordinates once | Rank 0 reads the file; `config::read_broadcast` distributes its text; each rank parses locally |
+| `parse_generator_config(path, comm)` | Returns the same decoded configuration on all ranks; TOML scale is applied to coordinates once | Rank 0 reads the file; `configuration::read_broadcast` distributes its text; each rank parses locally |
 | `validate_generator_config(config)` | Validates values and sampled block geometry; C++ callers supply physical coordinates | None |
 | `topology.build(config, comm)` | Builds matching topology on each rank; replacing previous topology is supported | None; comm selects rank 0 for warnings |
 | `topology.get_node_id(block, i, j, k)` | Returns a one-based global node ID | None |

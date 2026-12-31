@@ -97,7 +97,7 @@ endforeach()
 
 set(setup_failures reject_model reject_viscosity reject_restart reject_tags reject_disabled)
 set(setup_messages "model must be sa_neg" "requires positive flow.transport.dynamic_viscosity"
-    "mutually exclusive" "tags must not overlap" "nu_tilde settings require")
+    "mutually exclusive" "unexpected key 'field_tag'" "nu_tilde settings require")
 foreach(case message IN ZIP_LISTS setup_failures setup_messages)
     krona_add_expect_failure_test(
         NAME "transport.turbulence.setup.${case}"

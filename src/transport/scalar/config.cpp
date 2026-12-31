@@ -90,7 +90,7 @@ void read_numerics(solvers::scalar::Options& solver, const toml::table& n, const
 }
 
 /// @brief Decodes one scalar table and validates the settings the application will consume.
-Configuration decode(const toml::table& root, std::string_view field, const toml_config::TomlReader& reader) {
+Configuration decode(const toml::table& root, const toml_config::TomlReader& reader, std::string_view field) {
     if (field.empty()) reader.error("field name must not be empty");
     const auto& all = reader.table(root, "scalars", true);
     const auto& t = reader.table(all, field, true);
@@ -207,17 +207,20 @@ Configuration decode(const toml::table& root, std::string_view field, const toml
     return c;
 }
 
+constexpr std::string_view context = "Scalar transport configuration"; ///< Diagnostic label for this input.
+
 } // namespace
 
 Configuration parse_config(std::string_view text, std::string_view field) {
-    return mpi::guarded([&] {
-        const toml_config::TomlReader reader{"Scalar transport configuration"};
-        return decode(reader.parse_text(text), field, reader);
+    return toml_config::decode_text(text, context, [field](const auto& root, const auto& reader) {
+        return decode(root, reader, field);
     });
 }
 
 Configuration read_config(const std::filesystem::path& file, std::string_view field, mpi::CommView comm) {
-    return parse_config(toml_config::read_broadcast(file, comm), field);
+    return toml_config::decode_file(file, comm, context, [field](const auto& root, const auto& reader) {
+        return decode(root, reader, field);
+    });
 }
 
 } // namespace krona::transport::scalar

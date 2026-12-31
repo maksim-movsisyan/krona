@@ -546,7 +546,10 @@ endif()
     #================================
     #=== CONFIGURATION FILE UTILS ===
     #================================
-    krona_interface(toml_config krona::tomlplusplus krona::mpi)
+# Local readers need only toml++. Distributed readers also use the MPI file utilities.
+krona_interface(configuration krona::tomlplusplus)
+target_compile_features(krona_configuration INTERFACE cxx_std_20)
+krona_interface(configuration_mpi krona::configuration krona::mpi)
 
 
     #=======================
@@ -562,7 +565,7 @@ if(KRONA_ENABLE_CGNS)
     krona_public_headers(krona_mesh_generation PUBLIC)
     target_link_libraries(krona_mesh_generation
         PUBLIC krona::mpi
-        PRIVATE krona::warnings krona::toml_config krona::cgns)
+        PRIVATE krona::warnings krona::configuration_mpi krona::cgns)
 endif()
 
 
@@ -769,7 +772,7 @@ target_compile_features(krona_boundary_scalar PUBLIC cxx_std_20)
 krona_public_headers(krona_boundary_scalar PUBLIC)
 target_link_libraries(krona_boundary_scalar
     PUBLIC krona::boundary_scalar_ops krona::boundary_config_io
-    PRIVATE krona::warnings krona::toml_config)
+    PRIVATE krona::warnings krona::configuration_mpi)
 
     
     #====================================
@@ -781,7 +784,7 @@ target_compile_features(krona_boundary_physical PUBLIC cxx_std_20)
 krona_public_headers(krona_boundary_physical PUBLIC)
 target_link_libraries(krona_boundary_physical
     PUBLIC krona::boundary_physical_ops krona::boundary_config_io
-    PRIVATE krona::warnings krona::toml_config)
+    PRIVATE krona::warnings krona::configuration_mpi)
 
 
     #===========================
@@ -804,7 +807,7 @@ krona_public_headers(krona_transport_scalar_config PUBLIC)
 target_compile_features(krona_transport_scalar_config PUBLIC cxx_std_20)
 target_link_libraries(krona_transport_scalar_config
     PUBLIC krona::solver_options
-    PRIVATE krona::warnings krona::toml_config)
+    PRIVATE krona::warnings krona::configuration_mpi)
 
 krona_interface(transport_scalar_diffusion krona::transport_balance krona::transport_diffusion krona::mesh_device krona::boundary_scalar_ops krona::gradient krona::mpi krona::diagnostics)
 krona_interface(transport_scalar_convection krona::transport_balance krona::mesh_device krona::boundary_scalar_ops krona::reconstruction_mesh krona::fields krona::mpi krona::diagnostics)
@@ -834,7 +837,7 @@ krona_public_headers(krona_transport_compressible_config PUBLIC)
 target_compile_features(krona_transport_compressible_config PUBLIC cxx_std_20)
 target_link_libraries(krona_transport_compressible_config
     PUBLIC krona::solver_options
-    PRIVATE krona::warnings krona::toml_config)
+    PRIVATE krona::warnings krona::configuration_mpi)
 
     #================================
     #=== INCOMPRESSIBLE TRANSPORT ===
@@ -845,7 +848,7 @@ krona_public_headers(krona_transport_incompressible_config PUBLIC)
 target_compile_features(krona_transport_incompressible_config PUBLIC cxx_std_20)
 target_link_libraries(krona_transport_incompressible_config
     PUBLIC krona::solver_options
-    PRIVATE krona::warnings krona::toml_config)
+    PRIVATE krona::warnings krona::configuration_mpi)
 
 krona_interface(transport_incompressible
     krona::transport_balance
@@ -899,7 +902,7 @@ if(KRONA_BUILD_APPLICATIONS)
     #====================================================
     if(NOT KRONA_LINALG_BACKEND STREQUAL "NONE")
         add_library(krona_solver_cli STATIC apps/solver_cli.cpp)
-        target_link_libraries(krona_solver_cli PUBLIC krona::linalg PRIVATE krona::toml_config krona::warnings)
+        target_link_libraries(krona_solver_cli PUBLIC krona::linalg PRIVATE krona::configuration_mpi krona::warnings)
         add_subdirectory(apps/scalar_transport)
         add_subdirectory(apps/compressible_solver)
         add_subdirectory(apps/incompressible_solver)

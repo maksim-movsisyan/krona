@@ -254,7 +254,22 @@ For a custom condition:
 
 ## 9. TOML and CSV configuration
 
-`read_config(path, "temperature", comm)` reads TOML on rank 0, broadcasts it, and parses the selected scalar on every rank. `parse_config(text, "temperature")` parses locally. To load multiple scalars from one file, call `toml_config::read_broadcast(path, comm)` once and reuse the text with `parse_config`.
+`read_config(path, "temperature", comm)` reads TOML on rank 0, broadcasts it, and parses the selected scalar on every rank. `parse_config(text, "temperature")` parses locally. For several fields, link `krona::configuration_mpi` alongside `krona::boundary_scalar` and share a [parsed document](../io/toml-config.md).
+
+```cpp
+#include <krona/boundary/scalar/config.hpp>
+#include <krona/configuration/file.hpp>
+
+const auto document = krona::configuration::read_document(path, comm);
+krona::mpi::guarded([&] {
+    const auto root = document.root();
+    const auto temperature = krona::boundary::scalar::parse_config(root, "temperature");
+    const auto dye = krona::boundary::scalar::parse_config(root, "dye");
+    // Bind both configurations to their respective fields.
+});
+```
+
+The table overload checks each selected field and leaves other fields and physical conditions available to independent readers. It throws `configuration::Error` locally. Use `root.finish()` only when every section in the document belongs to the participating readers.
 
 ```toml
 [[boundary_condition]]

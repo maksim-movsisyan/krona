@@ -220,17 +220,16 @@ Configuration decode(const toml::table& root, const TomlReader& reader) {
     return config;
 }
 
+constexpr std::string_view context = "flow"; ///< Diagnostic label for this input.
+
 } // namespace
 
 Configuration parse_config(std::string_view text) {
-    return mpi::guarded([&] {
-        const TomlReader reader{"flow"};
-        return decode(reader.parse_text(text), reader);
-    });
+    return toml_config::decode_text(text, context, decode);
 }
 
 Configuration read_config(const std::filesystem::path& file, mpi::CommView comm) {
-    return parse_config(toml_config::read_broadcast(file, comm));
+    return toml_config::decode_file(file, comm, context, decode);
 }
 
 } // namespace krona::transport::compressible

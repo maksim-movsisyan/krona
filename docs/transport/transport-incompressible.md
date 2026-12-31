@@ -287,12 +287,13 @@ Call `read_config` on every rank. Rank zero reads the file and broadcasts its te
 | `time` | Choose `steady`, `backward_euler` or `bdf2`. Only transient runs accept `dt` and `steps`. |
 | `simple`, `compatibility` | Iteration limit, relaxation, residual tolerances and pure-Neumann mass balance. |
 | `linear_solver.momentum`, `linear_solver.pressure`, `linear_solver.temperature`, `linear_solver.nu_tilde` | Independent Krylov controls and optional `trilinos` overrides. An omitted relative tolerance keeps the precision-dependent backend default. |
-| `turbulence`, `turbulence.reconstruction` | Optional [SA-neg equation](../solvers/solver-turbulence.md#run-from-toml) with its own advection, relaxation, stopping criteria and halo tags. |
+| `turbulence`, `turbulence.reconstruction` | Optional [SA-neg equation](../solvers/solver-turbulence.md#run-from-toml) with its own advection, relaxation and stopping criteria. |
 | `thermal` | Optional constant-property temperature equation. Requires positive `heat_capacity` in J/(kg K) and `conductivity` in W/(m K). The uniform `source` in W/m³ defaults to zero. |
 | `thermal.reconstruction` | Independent temperature convection controls using the same methods as momentum. Defaults to first order. |
-| `mpi` | Eight nonnegative, distinct halo tags. |
 | `output` | Snapshot directory and interval. An interval of zero selects the final field only. |
 
 Omit `[flow.thermal]` for isothermal flow. With this table present, the initial temperature defaults to 300 K for a uniform start. A restart reads temperature from the same snapshot as pressure and velocity. The thermal equation shares the flow time scheme, step size, gradient and diffusion geometry. Disabling momentum convection still permits energy advection by the corrected mass flux.
 
-Temperature halo tags `field_tag` and `gradient_tag` in `[flow.thermal]` default to 101 and 102. Keep both distinct from each other and the eight flow tags. The same table accepts `iterations` and `relaxation` for deferred corrections. The defaults are one full update. Nondefault values require a higher-order temperature reconstruction or nonorthogonal diffusion correction. See the [thermal application](../solvers/solver-incompressible.md#thermal-runs) for the solve order and boundary conditions.
+The application uses the C++ halo tag defaults for SIMPLE (91–98), temperature (101–102) and SA (111–112). Remove `[flow.mpi]` and the `field_tag` and `gradient_tag` keys from thermal and turbulence tables. C++ callers can override tags in the solver options before construction. Choose distinct tags across all active exchanges and use the same values on all participating ranks.
+
+`[flow.thermal]` accepts `iterations` and `relaxation` for deferred corrections. The defaults are one full update. Nondefault values require a higher-order temperature reconstruction or nonorthogonal diffusion correction. See the [thermal application](../solvers/solver-incompressible.md#thermal-runs) for the solve order and boundary conditions.
