@@ -19,7 +19,6 @@
 #include "../krona.hpp"
 
 #include <array>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
@@ -37,11 +36,6 @@ namespace gr = numerics::gradient;
 using Exec = execution::ExecutionSpace;
 using Real = ComputeReal;
 using Gas = thermodynamics::IdealGas<Real>;
-
-Real compute_value(double value, const char* message) {
-    mpi::require(std::abs(value) <= static_cast<double>(Kokkos::finite_max_v<Real>), message);
-    return static_cast<Real>(value);
-}
 
 void report_iteration(int index, const cs::IterationResult& iteration, mpi::CommView comm) {
     const auto& timing = iteration.timings;
@@ -74,13 +68,12 @@ int solve(const Options& options, mpi::CommView comm) {
     // parse solver and boundary config
     const auto config = ct::read_config(options.config, comm);
     const auto bc_config = ph::read_config(options.boundary, comm);
-    const auto output_directory = options.output_directory.empty() ? config.output_directory
-                                                                                                : std::filesystem::path{options.output_directory};
+    const auto output_directory = options.output_directory.empty()
+        ? config.output.directory : std::filesystem::path{options.output_directory};
     const bool write_output = !output_directory.empty();
 
     // initialize perfect gas and molecular properties policies
-    const Gas gas{compute_value(config.gamma, "Flow: gamma is unrepresentable"),
-                  compute_value(config.gas_constant, "Flow: gas_constant is unrepresentable")};
+    const Gas gas{config.gamma, config.gas_constant};
     gas.validate();
     auto properties = molecular_properties(config.molecular, gas);
 
@@ -139,12 +132,8 @@ int solve(const Options& options, mpi::CommView comm) {
     io::solver_fields::Step initial_step;
     const auto& initial = config.initial;
     if (initial.snapshot.empty()) {
-        constexpr auto invalid = "Flow: initial state is unrepresentable";
         const flow::Primitive<Real, true> reference{
-            compute_value(initial.pressure, invalid),
-            {compute_value(initial.velocity[0], invalid), compute_value(initial.velocity[1], invalid),
-             compute_value(initial.velocity[2], invalid)},
-            compute_value(initial.temperature, invalid)};
+            initial.pressure, {initial.velocity[0], initial.velocity[1], initial.velocity[2]}, initial.temperature};
         flow::initialize_from_primitive(exec, conserved, primitives, gas,
             KOKKOS_LAMBDA(std::size_t) { return reference; });
     } else {
@@ -176,7 +165,7 @@ int solve(const Options& options, mpi::CommView comm) {
     };
     SnapshotWriter snapshot(exec, block);
     if (write_output)
-        register_solution(snapshot, primitives, grad_p.view(), grad_u.view(), grad_t.view(), config.output_gradients);
+        register_solution(snapshot, primitives, grad_p.view(), grad_u.view(), grad_t.view(), config.output.gradients);
 
     const std::string final_name = std::string{flow_name} + ".h5";
     if (!settings.time) {
@@ -195,7 +184,7 @@ int solve(const Options& options, mpi::CommView comm) {
     const auto start_step = restart_offset(initial_step, steps);
     solver.initialize_history(restarting ? initial_step.time : 0.0);
 
-    const auto every = static_cast<std::uint64_t>(config.output_every);
+    const auto every = static_cast<std::uint64_t>(config.output.every);
     std::uint64_t limited_steps = 0;
     for (std::uint64_t index = 0; index < steps; ++index) {
         const auto accepted = start_step + index + 1;

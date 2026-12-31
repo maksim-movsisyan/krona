@@ -16,6 +16,8 @@ Use `<krona/solvers/scalar/options.hpp>` and `krona::solver_options` for the num
 
 For TOML input, link `krona::transport_scalar_config` and include `<krona/transport/scalar/config.hpp>`. Pass the returned `config.solver` to the solver. The application supplies the physical coefficients, initial field, step count and output schedule.
 
+The [transport configuration reader](../io/toml-config.md#transport-applications) checks a uniform initial value in `StorageReal` and the material coefficients, velocity and source in `ComputeReal`. Each call to `transport::scalar::parse_config(root, field)` validates only the named scalar. Multiple calls can share the same parsed document.
+
 The solver owns the CSR matrix, RHS, linear solver, halo exchanges, gradient operator and limiter workspace, and accepted time levels. It updates two independent writable views for the scalar and its gradient. The caller can allocate each field with `FieldsManager` or a standalone `FieldStorage`. Keep both field allocations, mesh data and partition communicator alive for the life of the solver. Initialize the owned values before the first solve.
 
 Allocate both fields at `FieldLocation::CellExtnd` with `boundary.required_field_size()` rows. Owned cells precede MPI ghosts and one slot per boundary face. The solver initializes the gradient to zero. Each solve or trial update refreshes all rows of both fields, including for upwind and quadratic convection. The last gradient becomes the starting point for the next deferred correction. The application can save [both fields](../io/solver-fields.md#application-snapshots).

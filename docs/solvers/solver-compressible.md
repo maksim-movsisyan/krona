@@ -35,6 +35,8 @@ Use `<krona/solvers/compressible/options.hpp>` and `krona::solver_options` to co
 
 To read TOML, link `krona::transport_compressible_config` and include `<krona/transport/compressible/config.hpp>`. The returned `config.solver` contains the numerical controls, including bulk viscosity. The application builds the molecular transport models from `config.molecular` of type `transport::properties::MolecularOptions`.
 
+The [transport configuration reader](../io/toml-config.md#transport-applications) checks the gas constants and uniform primitive state in `ComputeReal`. Use `[flow.pseudo_time].iterations` for the pseudo-time update limit and `[flow.linear_solver].maximum_iterations` for the Krylov iteration limit. The application reads its physical step count from `config.steps` and the snapshot schedule from `config.output`.
+
 Use a device-copyable calorically perfect EOS, such as `thermodynamics::IdealGas<Real>`. The solver uses checked acoustic conversions from `(p,T)` and `(rho,e)`, derivatives in `(rho,e)`, and constant `cv()`. Here `e` is specific internal energy. The boundary model must use the same thermodynamic parameters.
 
 Pass a device-copyable molecular property model. In viscous mode its `evaluate<Real>(state)` supplies dynamic viscosity and thermal conductivity. For example, combine a constant or Sutherland viscosity with constant conductivity or a constant Prandtl number. Set bulk viscosity separately with `Options::bulk_viscosity`. See the [property models](../transport/transport-properties.md).

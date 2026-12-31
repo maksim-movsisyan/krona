@@ -277,7 +277,7 @@ namespace inc = krona::transport::incompressible;
 const inc::Configuration config = inc::read_config("flow.toml", comm);
 ```
 
-Call `read_config` on every rank. Rank zero reads the file and broadcasts its text. Use `parse_config(text)` for a local TOML string. The returned configuration owns its values. Pass `config.solver` directly to [SIMPLE](../solvers/solver-incompressible.md#2-options-and-mpi-tags). When enabled, `config.thermal->solver` and `config.turbulence->solver` each own scalar controls. They inherit the flow time scheme, step size, gradient settings and diffusion geometry during parsing. Each equation keeps its own reconstruction, linear solver, relaxation and MPI tags.
+Call `read_config` on every rank. Rank zero reads the file and broadcasts its text. Use `parse_config(text)` for a local TOML string. Use `parse_config(root)` to share a [parsed document](../io/toml-config.md#transport-applications) with other readers. The returned configuration owns its values. Pass `config.solver` directly to [SIMPLE](../solvers/solver-incompressible.md#2-options-and-mpi-tags). When enabled, `config.thermal->solver` and `config.turbulence->solver` each own scalar controls. They inherit the flow time scheme, step size, gradient settings and diffusion geometry during parsing. Each equation keeps its own reconstruction, linear solver, relaxation and MPI tags.
 
 | Section under `flow` | Purpose |
 | --- | --- |
@@ -293,6 +293,8 @@ Call `read_config` on every rank. Rank zero reads the file and broadcasts its te
 | `output` | Snapshot directory and interval. An interval of zero selects the final field only. |
 
 Omit `[flow.thermal]` for isothermal flow. With this table present, the initial temperature defaults to 300 K for a uniform start. A restart reads temperature from the same snapshot as pressure and velocity. The thermal equation shares the flow time scheme, step size, gradient and diffusion geometry. Disabling momentum convection still permits energy advection by the corrected mass flux.
+
+The temperature and SA readers check their own entries in `[flow.initial]` and `[flow.linear_solver]`. A field entry requires its equation to be active. A snapshot excludes all uniform initial fields. The reader checks the full `[flow]` section once every equation has read its controls.
 
 The application uses the C++ halo tag defaults for SIMPLE (91–98), temperature (101–102) and SA (111–112). Remove `[flow.mpi]` and the `field_tag` and `gradient_tag` keys from thermal and turbulence tables. C++ callers can override tags in the solver options before construction. Choose distinct tags across all active exchanges and use the same values on all participating ranks.
 

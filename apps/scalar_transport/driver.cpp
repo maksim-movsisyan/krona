@@ -59,15 +59,8 @@ int solve(const Options& options, mpi::CommView comm) {
         ? config.output.directory : std::filesystem::path{options.output_directory};
     const bool write_output = !output_directory.empty();
 
-    const Real density = static_cast<Real>(config.density);
-    const Real diffusion_coefficient = static_cast<Real>(config.diffusion);
-    mpi::require(std::isfinite(density) && density > 0 &&
-                 (!solver_config.diffusion || (std::isfinite(diffusion_coefficient) && diffusion_coefficient > 0)),
-                 "Scalar transport: physics or step controls are unrepresentable in ComputeReal");
-
-    mpi::require(std::abs(config.source) <= std::numeric_limits<Real>::max(),
-                 "Scalar transport: source is unrepresentable");
-    const transport::balance::UniformSource<Real> source{static_cast<Real>(config.source)};
+    const auto density = config.density;
+    const transport::balance::UniformSource<Real> source{config.source};
 
     const Exec exec;
     io::solver_mesh::BlockLayout block;
@@ -107,7 +100,7 @@ int solve(const Options& options, mpi::CommView comm) {
     bc::configure_tabulated(boundary, bc_config, host, comm);
     boundary.finalize();
 
-    const auto law = transport::IsotropicDiffusion{transport::UniformCoefficient<Real>{diffusion_coefficient}};
+    const auto law = transport::IsotropicDiffusion{transport::UniformCoefficient<Real>{config.diffusion}};
     const auto flux = make_mass_flux(exec, config.velocity, density, boundary.catalog(),
                                     m.sizes.n_inner_faces, m.sizes.n_faces);
 
@@ -131,10 +124,7 @@ int solve(const Options& options, mpi::CommView comm) {
         Kokkos::deep_copy(exec, q_owned, values);
         exec.fence("scalar transport: initial snapshot ready");
     } else {
-        const auto value = initial.value.value_or(0.0);
-        mpi::require(std::isfinite(value) && std::abs(value) <= std::numeric_limits<StorageReal>::max(),
-                     "Scalar transport: initial value is unrepresentable");
-        Kokkos::deep_copy(exec, q_owned, static_cast<StorageReal>(value));
+        Kokkos::deep_copy(exec, q_owned, initial.value.value_or(StorageReal{0}));
     }
 
     scalar_solver::Solver<Exec, Real> solver(host, m, connectivity.view(), geometry.view(),

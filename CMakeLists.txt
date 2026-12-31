@@ -810,7 +810,7 @@ krona_public_headers(krona_transport_scalar_config PUBLIC)
 target_compile_features(krona_transport_scalar_config PUBLIC cxx_std_20)
 target_link_libraries(krona_transport_scalar_config
     PUBLIC krona::solver_options
-    PRIVATE krona::warnings krona::configuration_mpi)
+    PRIVATE krona::warnings krona::configuration_mpi krona::configuration_components)
 
 krona_interface(transport_scalar_diffusion krona::transport_balance krona::transport_diffusion krona::mesh_device krona::boundary_scalar_ops krona::gradient krona::mpi krona::diagnostics)
 krona_interface(transport_scalar_convection krona::transport_balance krona::mesh_device krona::boundary_scalar_ops krona::reconstruction_mesh krona::fields krona::mpi krona::diagnostics)
@@ -840,7 +840,7 @@ krona_public_headers(krona_transport_compressible_config PUBLIC)
 target_compile_features(krona_transport_compressible_config PUBLIC cxx_std_20)
 target_link_libraries(krona_transport_compressible_config
     PUBLIC krona::solver_options
-    PRIVATE krona::warnings krona::configuration_mpi)
+    PRIVATE krona::warnings krona::configuration_mpi krona::configuration_components)
 
     #================================
     #=== INCOMPRESSIBLE TRANSPORT ===
@@ -851,7 +851,7 @@ krona_public_headers(krona_transport_incompressible_config PUBLIC)
 target_compile_features(krona_transport_incompressible_config PUBLIC cxx_std_20)
 target_link_libraries(krona_transport_incompressible_config
     PUBLIC krona::solver_options
-    PRIVATE krona::warnings krona::configuration_mpi)
+    PRIVATE krona::warnings krona::configuration_mpi krona::configuration_components)
 
 krona_interface(transport_incompressible
     krona::transport_balance

@@ -88,9 +88,53 @@ reader consume another field without reparsing the file. See
 Local failures throw `configuration::Error`. A diagnostic identifies the source,
 line and column when available, and the qualified path. Indices start at zero,
 as in `bc.toml:12:9 boundary_condition[1].scalar.dye.value`. Missing keys use the
-location of their parent. The transport and physical boundary decoders that use
-`toml_config::TomlReader` share the TOML parser and value conversions and retain
-their own schema checks.
+location of their parent.
+
+## Transport applications
+
+Each transport configuration target provides three ways to obtain the same
+owning `Configuration`. The table overload takes a document root, checks the
+selected section and throws `configuration::Error` locally. The text overload
+parses on the calling process. The file reader loads a document collectively.
+Both the text and file entry points use the application's MPI failure handler.
+
+| CMake target | Namespace under `krona::transport` | Scope checked on return |
+| --- | --- | --- |
+| `krona::transport_scalar_config` | `scalar` | One literal name in `[scalars]` |
+| `krona::transport_compressible_config` | `compressible` | `[flow]` for the compressible solver |
+| `krona::transport_incompressible_config` | `incompressible` | `[flow]` including all enabled coupled equations |
+
+To read several sections of a local file, link `krona::configuration` and the
+configuration targets for the requested equations. For distributed input,
+link `krona::configuration_mpi` and use `read_document(path, comm)` instead of
+`Document::parse_file(path)`.
+
+```cpp
+#include <krona/configuration/document.hpp>
+#include <krona/transport/scalar/config.hpp>
+
+const auto root = krona::configuration::Document::parse_file("transport.toml").root();
+const auto dye = krona::transport::scalar::parse_config(root, "dye");
+const auto tracer = krona::transport::scalar::parse_config(root, "tracer");
+root.finish();
+```
+
+The final check assumes that these two scalar tables cover the entire file.
+A reader of one selected scalar can leave unrelated sections to other readers.
+Inside a flow section, the initial conditions and linear solvers may belong to
+several equations. The flow reader calls `finish()` after all enabled equations
+have consumed their settings.
+
+Pass `config.solver` to the numerical solver. The application owns
+`config.initial`, the physical step count `config.steps` and
+`config.output` of type `krona::transport::OutputOptions`. Its members are
+`directory`, `every` and `gradients`. The command-line output directory takes
+precedence over the configured path.
+
+The scalar and compressible readers require positive linear iteration limits
+and leave the preconditioning side to the solver. SIMPLE and its coupled
+equations can request a zero limit or an explicit side. The pressure system
+keeps its CG and AMG defaults when a table supplies only selected overrides.
 
 ## Reusable components
 

@@ -91,7 +91,7 @@ void reject_disabled(const Exec&) { (void)parse_config("[flow.initial]\nnu_tilde
 int main(int argc, char** argv) {
     using namespace sa_setup_tests;
     using test::Case;
-    const std::array cases{Case{"wall_units", wall_units}, Case{"configuration", configuration},
+    const std::array cases{Case{"wall_units", wall_units}, Case{"configuration", sa_setup_tests::configuration},
                            Case{"reject_model", reject_model}, Case{"reject_viscosity", reject_viscosity},
                            Case{"reject_restart", reject_restart}, Case{"reject_tags", reject_tags},
                            Case{"reject_disabled", reject_disabled}};

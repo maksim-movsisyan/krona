@@ -19,3 +19,13 @@ foreach(case message IN ZIP_LISTS invalid_options messages)
         CASE "${case}" EXPECT "${message}" REQUIRE_FATAL_PREFIX "[KRONA fatal]"
         LABELS "solvers;options;config;validation" SERIAL)
 endforeach()
+
+# Table overloads must report errors locally without an initialized MPI runtime.
+add_executable(krona_test_transport_sections test_sections.cpp)
+target_link_libraries(krona_test_transport_sections PRIVATE krona::warnings krona::configuration
+    krona::transport_scalar_config krona::transport_compressible_config krona::transport_incompressible_config)
+target_include_directories(krona_test_transport_sections PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+foreach(case IN ITEMS shared scalar gas flow equations precision)
+    krona_add_test(NAME "solvers.options.sections.${case}" TARGET krona_test_transport_sections
+        CASE "${case}" LABELS "solvers;options;config" NO_MPI)
+endforeach()

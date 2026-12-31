@@ -6,9 +6,6 @@
 
 #include <Kokkos_Core.hpp>
 
-#include <cmath>
-#include <limits>
-
 namespace krona::apps::scalar_transport {
 
 /// @brief Integrates the owner-outward mass flux of a prescribed uniform velocity.
@@ -42,7 +39,6 @@ struct MassFlux {
 
 /// @brief Binds the configured velocity and impermeable patch names on this rank.
 /// @tparam Exec Execution space used to upload and read the mask.
-/// @tparam Real Floating-point type used for convection.
 /// @param exec Execution instance that uploads the mask.
 /// @param options Uniform velocity and names of impermeable patches.
 /// @param density Uniform mass density.
@@ -50,15 +46,11 @@ struct MassFlux {
 /// @param first_boundary_face Local index of the first boundary face.
 /// @param face_count Total local face count.
 /// @return Device-callable mass flux provider.
-template<class Exec, class Real>
+template<class Exec>
 [[nodiscard]] auto make_mass_flux(const Exec& exec, const transport::scalar::VelocityOptions& options,
-                                  Real density, const boundary::PatchCatalog& catalog,
+                                  ComputeReal density, const boundary::PatchCatalog& catalog,
                                   LocalIndex first_boundary_face, LocalIndex face_count) {
-    for (const auto component : options.value)
-        mpi::require(std::abs(component) <= std::numeric_limits<Real>::max(),
-                     "Scalar transport: velocity is unrepresentable");
-    const math::Vector3<Real> velocity{static_cast<Real>(options.value[0]), static_cast<Real>(options.value[1]),
-                                       static_cast<Real>(options.value[2])};
+    const math::Vector3<ComputeReal> velocity{options.value[0], options.value[1], options.value[2]};
 
     using Space = typename Exec::memory_space;
     using Mask = Kokkos::View<bool*, Space>;
@@ -81,7 +73,7 @@ template<class Exec, class Real>
         Kokkos::deep_copy(exec, impermeable, host);
         exec.fence("scalar transport: impermeable patches ready");
     }
-    return MassFlux<Real, Space>{velocity, density, impermeable};
+    return MassFlux<ComputeReal, Space>{velocity, density, impermeable};
 }
 
 } // namespace krona::apps::scalar_transport
