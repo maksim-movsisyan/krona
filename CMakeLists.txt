@@ -551,6 +551,9 @@ krona_interface(configuration krona::tomlplusplus)
 target_compile_features(krona_configuration INTERFACE cxx_std_20)
 krona_interface(configuration_mpi krona::configuration krona::mpi)
 
+# Typed configuration readers use plain option headers and work with every backend, including NONE.
+krona_interface(configuration_components krona::configuration krona::linalg_options)
+
 
     #=======================
     #=== MESH GENERATION ===

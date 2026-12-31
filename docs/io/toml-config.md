@@ -92,6 +92,95 @@ location of their parent. The transport and physical boundary decoders that use
 `toml_config::TomlReader` share the TOML parser and value conversions and retain
 their own schema checks.
 
+## Reusable components
+
+Link `krona::configuration_components` and include the readers you need from
+`<krona/configuration/components/>`. They use the option types owned by the
+numerical modules. They work with `KRONA_LINALG_BACKEND=NONE` and require no MPI
+or Kokkos runtime.
+
+Pass a table and the destination settings. Each reader starts with the caller's
+defaults, updates the keys it owns and checks constraints local to that component.
+The caller selects the table name, decides whether it is required, checks
+relationships between components and calls `finish()` on the scope it owns.
+For example, a linear system can start with its own choice of method and
+preconditioner.
+
+```cpp
+#include <krona/configuration/components/linear_solver.hpp>
+#include <krona/configuration/document.hpp>
+
+const auto root = krona::configuration::Document::parse(
+    "[pressure]\nrestart_length = 25\n[pressure.trilinos]\npreconditioner_update_every = 3").root();
+
+krona::linalg::SolverOptions pressure;
+pressure.method = "CG";
+pressure.preconditioner = "AMG";
+krona::configuration::read_linear_solver(root.table("pressure"), pressure);
+root.finish();
+```
+
+This sets the restart length and preconditioner refresh interval. The method
+and preconditioner stay at CG and AMG. The relative tolerance remains unset
+until the backend applies the default for the linear system precision.
+
+### Spatial discretization
+
+| Header | Reader | Scope |
+| --- | --- | --- |
+| `gradient.hpp` | `read_gradient(table, options)` | Gradient method, interpolation and pivot tolerance in (0, 1). |
+| `reconstruction.hpp` | `read_reconstruction(table, options, support)` | Face reconstruction, method-specific parameters and limiters. |
+| `quadrature.hpp` | `read_quadrature(table, scheme, support)` | Only the `quadrature` key. Flux or convection settings can share this table. |
+
+The default support includes all implemented choices. Pass
+`CellLimiterSupport::BarthJespersenOnly` for an operator that allows
+`none` and `barth_jespersen`. Pass `QuadratureSupport::CentroidOnly` for an
+operator that uses one face point. These checks also apply to inherited choices.
+
+Only `muscl_kappa` accepts `kappa` in [-1, 1]. Only `tvd` accepts `tvd_limiter`.
+Both accept `skew_correction`. A cell limiter requires high-order reconstruction.
+Only `venkatakrishnan` accepts a nonnegative `regularization`. Callers that need
+individual limiters can use `read_cell_limiter` or `read_tvd_limiter`.
+
+### Time, iterations and snapshots
+
+| Header | Reader | Scope |
+| --- | --- | --- |
+| `time.hpp` | `read_time(table, scheme, dt, steps)` | `steady`, `backward_euler` or `bdf2`. A transient run needs a positive step size and count. Supplying either for a steady run is an error. |
+| `iteration.hpp` | `read_outer_iteration(table, options)` | Positive `iterations` and `relaxation` in (0, 1]. |
+| `iteration.hpp` | `read_pseudo_time(table, options)` | Positive `cfl`, `iterations`, relaxation and a residual target pair. The input key `iterations` sets the pseudo-time update limit. |
+| `controls.hpp` | `read_positive_integer`, `read_relaxation` | Read individual controls by key, including component-specific relaxation names. |
+| `controls.hpp` | `read_tolerances(table, relative, absolute, policy)` | Converts targets in the destination precision. The relative target belongs to [0, 1) and the absolute target must be nonnegative. |
+| `output.hpp` | `read_output(table, directory, every, gradients)` | Optional nonempty path, nonnegative interval and gradient output flag. Zero selects final output only. |
+
+The solver owns the time discretization and the application owns the step
+count. Passing their members directly keeps both defaults in their respective
+owners. The output reader also accepts separate members and performs no file I/O.
+
+Residual targets require at least one positive value by default. Use
+`TolerancePolicy::AllowBothZero` only for equations that support it. SIMPLE
+momentum and continuity residuals have separate criteria, and pressure
+compatibility has its own tolerance rules.
+
+### Linear systems
+
+`linear_solver.hpp` reads a single `linalg::SolverOptions` through
+`read_linear_solver(table, options, capabilities)`. The backend interprets method
+and preconditioner names. The reader validates nonempty names, tolerances,
+iteration and restart limits, the residual verification flag and the
+preconditioning side. A zero iteration limit requests an initial residual
+check. An explicit relative tolerance of zero requires a positive absolute target.
+
+`LinearCapabilities` controls which inputs the caller exposes. All three
+capabilities are enabled by default. Set `.side = false` to reject an explicit
+side, `.zero_iterations = false` to require a positive limit, or
+`.trilinos = false` to reject the entire backend table.
+
+`trilinos.hpp` provides `read_trilinos(table, options)` for nested overrides.
+It preserves omitted optional values. Relaxation sweeps, damping and the
+preconditioner update interval must be positive. The fill level may be zero.
+The damping factor is independent of the outer relaxation bound.
+
 ## Distributed input
 
 ```cpp
