@@ -1,0 +1,24 @@
+[[boundary_condition]]
+patch_id = 1
+name = "reverse"
+type = "PRESSURE_OUTLET"
+pressure = 0
+[boundary_condition.backflow]
+type = "DIRECTION_TEMPERATURE"
+direction = [-1, 0, 0]
+[boundary_condition.backflow.turbulence]
+nu_tilde = "data/reverse.csv"
+
+[[boundary_condition]]
+patch_id = 0
+name = "left"
+type = "VELOCITY_INLET"
+velocity = [1, 0, 0]
+[boundary_condition.turbulence]
+nu_tilde = "data/working.csv"
+
+[unlabelled]
+type = "VELOCITY_INLET"
+velocity = [0, 1, 0]
+[unlabelled.turbulence]
+nu_tilde = -0.125

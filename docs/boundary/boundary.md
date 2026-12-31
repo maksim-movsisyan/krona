@@ -17,6 +17,13 @@ of the mapping. It has no patch array or per-face storage of its own.
 
 In both boundary modules, `configuration.hpp` defines the patch data and `config.hpp` declares the TOML readers. Applications that call `read_config` or `parse_config` include the latter explicitly. The operator targets work with in-memory patch data.
 
+For one file shared across equations, include `<krona/boundary/patch_document.hpp>` and link
+`krona::configuration` (or `krona::configuration_mpi` for collective reads).
+`PatchDocument` reads the patch IDs, names, optional import metadata and unlabelled table once.
+Pass it to the [physical](boundary-physical.md) or [SA-neg](../transport/turbulence/boundary.md)
+reader and to each independent [scalar reader](boundary-scalar.md). A `boundary::Parameter`
+holds a finite number or CSV path until the manager binds the mesh ranges.
+
 ## Derive temperature from interface data
 
 The example uses patch 0 for a heater and patch 1 for insulation. The source stores interface parameters that other equations may also use. A host mapping selects a scalar condition per patch. Its temperature provider runs on the device at the requested physical time.

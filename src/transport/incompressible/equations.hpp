@@ -95,8 +95,6 @@ inline void read_turbulence(const Table& flow, Configuration& config) {
         {{"geometric", Method::Geometric}, {"graph", Method::Graph}});
     if (config.initial.snapshot.empty())
         config.initial.nu_tilde = flow.table("initial").required<StorageReal>("nu_tilde");
-    sa.inlet = table->optional<ComputeReal>("inlet");
-    sa.backflow = table->optional<ComputeReal>("backflow");
 
     auto& equation = sa.solver.scalar;
     read_coupled_scalar(flow, *table, "nu_tilde", config.solver, equation);

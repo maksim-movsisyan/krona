@@ -420,8 +420,19 @@ Rules:
 - Canonical keys: `pressure`, `temperature`, `velocity`, `flux`, `total_pressure`, `total_temperature`, `mach`, `direction`, `allow_choking`, `allow_subsonic`.
 - For `SUPERSONIC_INLET` and `FAR_FIELD`, supply either `velocity` (use `[0.0, 0.0, 0.0]` for quiescent flow) **or** positive `mach` with `direction`.
 - For `PRESSURE_OUTLET`, the optional `[boundary_condition.backflow]` table accepts `REJECT` (default), `TOTAL_CONDITIONS_INLET`, or `DIRECTION_TEMPERATURE`.
-- Legacy aliases still accepted: `WALL_ADIABATIC`, `WALL_ISOTHERMAL`, `OUTLET_BACK_PRESSURE`, `INLET_TOTAL_TP`, `INLET_SUPERSONIC`, `OUTLET_SUPERSONIC`; parameter aliases `T_wall`, `p_back`, `p`, `T`, `p0`, `T0`, `M`. Do not specify a key and its alias together.
-- Import metadata (`family`, `source_type`, `global_face_count`) and unrelated scalar tables are ignored. `scalar.temperature` is rejected because it conflicts with the physical temperature channel. Unknown keys and types are rejected.
+- Use the exact names above. Unknown types and unused patch parameters are errors.
+- Optional import metadata consists of the strings `family` and `source_type` and a nonnegative `global_face_count`. The mesh determines actual patch coverage.
+- Independent scalar conditions stay in `scalar.<field>`. The physical temperature channel reserves `scalar.temperature`.
+
+For a shared file, build a `boundary::PatchDocument` from the [configuration root](../io/toml-config.md).
+Pass it to `physical::parse_config` with an optional reader for the active model. The reader receives
+the patch ID (−1 for unlabelled faces), its table and its decoded physical condition. It can read
+data inside the patch or its `backflow` table. The physical reader checks all remaining keys except
+the independent `scalar` subtree. A flow-only reader rejects model data it cannot use.
+
+`physical::classify` in `classification.hpp` returns the same role and backflow policy for numeric and
+CSV-backed conditions. It needs neither sampled data nor mesh geometry. The
+[SA-neg reader](../transport/turbulence/boundary.md) uses that role to check incoming variables.
 
 For numeric-only configs, use `Manager(layout, model, config)` or `configure(config)`, then `finalize()`.
 

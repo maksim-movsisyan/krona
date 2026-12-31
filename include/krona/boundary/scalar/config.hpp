@@ -8,7 +8,15 @@
 
 namespace krona::configuration { class Table; }
 
+namespace krona::boundary { class PatchDocument; }
+
 namespace krona::boundary::scalar {
+
+/// @brief Reads one field from a shared patch catalog.
+/// @param document Checked patch identities and settings.
+/// @param field Literal scalar name.
+/// @return Conditions for the selected scalar only.
+[[nodiscard]] Configuration parse_config(const PatchDocument& document, std::string_view field);
 
 /// @brief Reads one scalar from an already parsed boundary document.
 /// @details Checks only the selected field on each patch. Local errors throw configuration::Error.

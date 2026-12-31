@@ -21,7 +21,8 @@ struct State {
     /// @brief Checks every descendant of a selected table, including arrays of tables.
     /// @param table Root of the scope being checked.
     /// @param path Qualified name of that scope.
-    void finish(const toml::table& table, std::string_view path) const {
+    /// @param delegated Open child table checked separately by its own readers.
+    void finish(const toml::table& table, std::string_view path, const toml::table* delegated = nullptr) const {
         for (const auto& [key, node] : table) {
             const auto name = child_path(path, key.str());
             const auto entry = access.find(&node);
@@ -30,7 +31,7 @@ struct State {
             if (entry->second != Access::Read)
                 throw Error(location(key.source(), name) + ": unused parameter");
             if (const auto* child = node.as_table()) {
-                finish(*child, name);
+                if (child != delegated) finish(*child, name);
             } else if (const auto* array = node.as_array(); array && array->is_array_of_tables()) {
                 for (std::size_t i = 0; i < array->size(); ++i)
                     finish(*(*array)[i].as_table(), name + "[" + std::to_string(i) + "]");

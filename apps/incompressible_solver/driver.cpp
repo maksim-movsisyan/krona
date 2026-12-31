@@ -6,6 +6,7 @@
 
 #include <krona/solvers/turbulence/spalart_allmaras.hpp>
 #include <krona/transport/turbulence/boundary/spalart_allmaras.hpp>
+#include <krona/transport/turbulence/boundary/tabulated.hpp>
 #include "../krona.hpp"
 
 #include <krona/boundary/physical/config.hpp>
@@ -22,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <string>
@@ -31,6 +33,7 @@ namespace {
 
 namespace si = solvers::incompressible;
 namespace ph = boundary::physical;
+namespace turb = transport::turbulence;
 using Exec = execution::ExecutionSpace;
 using Real = ComputeReal;
 using Scheme = numerics::time::Scheme;
@@ -67,7 +70,8 @@ void report_result(const si::SolveResult& result) {
 template<class Model>
 int run_case(Model model, const inc::Configuration& config, const Options& options, mpi::CommView comm) {
     const auto& settings = config.solver;
-    const auto bc = ph::read_config(options.boundary, comm);
+    const auto bc = config.turbulence ? turb::sa::read_config(options.boundary, comm)
+                                      : turb::sa::BoundaryConfiguration{ph::read_config(options.boundary, comm), {}};
     const auto directory = options.output_directory.empty() ? config.output.directory
                                                             : std::filesystem::path{options.output_directory};
     const std::string final_name = "incompressible.h5";
@@ -84,15 +88,20 @@ int run_case(Model model, const inc::Configuration& config, const Options& optio
         mask = mask | AuxGeomType::FaceInterpolationWeights | AuxGeomType::FaceNonOrthogonalityVector;
     auto host_geom = mesh::host::build_aux_geometry(host, mask);
     auto host_conn = mesh::host::build_aux_connectivity(host, mesh::AuxConnType::CellFaces);
-    WallPatches walls;
-    if (config.turbulence) walls.prepare(host, host_conn, host_geom, bc, *config.turbulence, comm);
     const mesh::device::MeshStorage device(host, {}, exec);
+    const boundary::BoundaryLayout<Exec, Real> layout(host, device.view(), exec);
+    WallPatches walls;
+    if (config.turbulence) {
+        walls.classify(layout.catalog(), bc.physical);
+        walls.prepare(host, host_conn, host_geom, config.turbulence->wall_distance, comm);
+    }
     const mesh::device::AuxConnectivityStorage connectivity(host_conn, exec);
     const mesh::device::AuxGeometryStorage geometry(host_geom, exec);
-    const boundary::BoundaryLayout<Exec, Real> layout(host, device.view(), exec);
     ph::TabulatedManager<Model, Exec, Real> boundary(layout, model);
-    ph::configure_tabulated(boundary, bc, host, comm);
+    ph::configure_tabulated(boundary, bc.physical, host, comm);
     boundary.finalize();
+    std::optional<turb::IncomingProfiles<Real, Exec>> incoming;
+    if (config.turbulence) incoming.emplace(bc.nu_tilde, layout.catalog(), host, comm, exec);
 
     using fields::FieldLocation;
     const auto size = layout.required_field_size();
@@ -152,9 +161,8 @@ int run_case(Model model, const inc::Configuration& config, const Options& optio
     // Use the same choice of material for steady runs and every physical step.
     const auto with_material = [&](const auto& solve_flow) {
         if (!sa) return solve_flow(viscosity);
-        const auto& input = *config.turbulence;
-        const auto patches = transport::turbulence::sa::boundary_view(
-            boundary, input.inlet.value_or(Real{0}), BackflowProfile{input.backflow});
+        const auto values = std::cref(*incoming);
+        const auto patches = turb::sa::boundary_view(boundary, values, values);
         return solve_flow(si::CoupledTransport{*sa, patches});
     };
 

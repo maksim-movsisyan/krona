@@ -59,7 +59,14 @@ void parameter_examples(std::ostream& out, std::string_view type) {
                "# Alternatively, replace velocity with mach and direction.\n";
     else if (type == "PRESSURE_OUTLET")
         out << "# pressure = 101325.0           # Static back pressure [Pa]\n"
-               "# Reverse flow is rejected unless an explicit backflow table is supplied.\n";
+               "# Reverse flow is rejected unless an explicit backflow table is supplied.\n"
+               "# For an incompressible outlet admitting reverse flow, edit the following data.\n"
+               "# [boundary_condition.backflow]\n"
+               "# type = \"DIRECTION_TEMPERATURE\"\n"
+               "# direction = [-1.0, 0.0, 0.0]  # Point into the domain.\n"
+               "# temperature = 300.0           # Thermal runs only [K].\n"
+               "# [boundary_condition.backflow.turbulence]   # SA-neg only.\n"
+               "# nu_tilde = 0.0005             # Signed value [m^2/s] or a CSV path.\n";
     else if (type == "ISOTHERMAL_WALL")
         out << "# temperature = 300.0           # Wall temperature [K]\n"
                "# velocity = [0.0, 0.0, 0.0]    # Optional wall velocity; default is zero.\n";
@@ -107,7 +114,10 @@ void generate_bc_template_config(const mesh::host::MeshPart& mesh, const std::fi
                "# use [unlabelled]. No condition is assigned automatically.\n"
                "# Do not add scalar.temperature when reading physical conditions: temperature\n"
                "# belongs to the physical model. Scalar-only runs may use scalar.temperature.\n"
-               "# Keep physical parameters BEFORE nested scalar/backflow tables.\n\n";
+               "# Keep physical parameters BEFORE nested scalar, turbulence and backflow tables.\n"
+               "# For SA-neg set nu_tilde on each VELOCITY_INLET and for any permitted reverse flow.\n"
+               "# Use a number or a CSV path relative to the working directory on rank zero.\n"
+               "# No-slip walls use zero automatically.\n\n";
         if (mesh.patches.empty()) out << "boundary_condition = []\n\n";
         for (std::size_t p = 0; p < mesh.patches.size(); ++p) {
             const auto& patch = mesh.patches[p];
@@ -124,6 +134,10 @@ void generate_bc_template_config(const mesh::host::MeshPart& mesh, const std::fi
                 out << "type = "; quoted(out, type); out << "\n";
                 parameter_examples(out, type);
             }
+            if (type == "TOTAL_CONDITIONS_INLET" || type == "SUPERSONIC_INLET" || type.empty())
+                out << "# For an incompressible SA-neg inlet select VELOCITY_INLET above and set velocity.\n"
+                       "# [boundary_condition.turbulence]\n"
+                       "# nu_tilde = 0.0005             # Signed value [m^2/s] or a CSV path.\n";
             out << "# Optional additional scalar (repeat for each scalar; rename tracer as needed):\n"
                    "# [boundary_condition.scalar.tracer]\n"
                    "# type = \"ZERO_GRADIENT\"\n\n";
@@ -134,6 +148,8 @@ void generate_bc_template_config(const mesh::host::MeshPart& mesh, const std::fi
                    "# Example only: a stationary adiabatic wall; review before uncommenting.\n"
                    "# type = \"ADIABATIC_WALL\"\n"
                    "# velocity = [0.0, 0.0, 0.0]\n"
+                   "# For an SA-neg inlet use [unlabelled.turbulence] with nu_tilde.\n"
+                   "# For permitted reverse flow use [unlabelled.backflow.turbulence].\n"
                    "# Each additional scalar also needs an explicit condition here.\n"
                    "# [unlabelled.scalar.tracer]\n"
                    "# type = \"ZERO_GRADIENT\"\n\n";

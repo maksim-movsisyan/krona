@@ -33,6 +33,38 @@ You can omit the backflow argument if you expect only outflow. Incoming flux the
 
 For a closed cavity use `turb::sa::boundary_view(flow_bc)`. An inlet or far-field patch needs an explicit value. An unsupported physical condition raises an error when the view visits that patch.
 
+## Reading model data from a boundary file
+
+Link `krona::transport_turbulence_config` for file input. The [SA-neg TOML examples](../../solvers/solver-turbulence.md#inlet-and-reverse-flow)
+show how to set separate inlet and backflow values. The same reader also supports a prescribed
+ambient value at a far field when the physical model supports that condition.
+
+```cpp
+#include <krona/transport/turbulence/boundary/config.hpp>
+#include <krona/transport/turbulence/boundary/tabulated.hpp>
+#include <krona/transport/turbulence/boundary/spalart_allmaras.hpp>
+#include <krona/boundary/physical/tabulated_config.hpp>
+#include <functional>
+
+namespace turb = krona::transport::turbulence;
+const auto bc = turb::sa::read_config(path, comm);
+krona::boundary::physical::configure_tabulated(flow_bc, bc.physical, host, comm);
+flow_bc.finalize();
+const turb::IncomingProfiles<Real, Exec> profiles(bc.nu_tilde, layout.catalog(), host, comm, exec);
+const auto values = std::cref(profiles);
+const auto nu_bc = turb::sa::boundary_view(flow_bc, values, values);
+```
+
+The configuration stores one incoming value per prescribed patch ID. The physical role selects
+inlet or backflow for that patch. The same selector serves both arguments. Construct the profiles
+once on all ranks, including ranks with empty patch ranges. Each CSV is sampled at local face
+centroids and uploaded before the solve. The view borrows the manager and selector, so keep both
+alive for every solve that uses it.
+
+To share the document with additional scalar readers, pass a `boundary::PatchDocument` to
+`turb::sa::parse_config` and [select the other fields](../../boundary/boundary-scalar.md#9-toml-and-csv-configuration)
+from the same document.
+
 ## Profiles and multiple patches
 
 Pass a number, a [patch array](../../boundary/boundary-scalar.md#5-profiles) or a device function that reads the face coordinates and time. Each evaluation uses the current time, so you can keep the same view as the flow evolves.

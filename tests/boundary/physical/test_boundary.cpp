@@ -834,11 +834,11 @@ void configuration_case(const Exec& exec) {
     close(hp(6), Real{90000}, "Real file drives outlet fill");
     close(ht(8), Real{295}, "Real file drives unlabelled flux fill");
 
-    const auto alias = ph::parse_config(
-        "[[boundary_condition]]\npatch_id=0\nname='a'\ntype='INLET_TOTAL_TP'\n"
-        "p0=120000\nT0=350\ndirection=[-1,0,0]\n");
-    check(std::holds_alternative<ph::TotalConditionsInlet<double>>(alias.patches[0].condition),
-          "Generator's legacy type and parameter spellings");
+    const auto total = ph::parse_config(
+        "[[boundary_condition]]\npatch_id=0\nname='a'\ntype='TOTAL_CONDITIONS_INLET'\n"
+        "total_pressure=120000\ntotal_temperature=350\ndirection=[-1,0,0]\n");
+    check(std::holds_alternative<ph::TotalConditionsInlet<double>>(total.patches[0].condition),
+          "Total inlet type and parameters");
     status.check();
 }
 

@@ -162,6 +162,14 @@ public:
     /// @brief Rejects every unknown or unused parameter in this subtree only.
     void finish() const { state_->finish(*table_, path_); }
 
+    /// @brief Checks this scope while leaving a named child table to independent readers.
+    /// @details The child, when present, must be a table. A later finish() still checks its contents.
+    /// @param key Direct child table owned by other readers.
+    void finish_except(std::string_view key) const {
+        const auto delegated = optional_table(key);
+        state_->finish(*table_, path_, delegated ? delegated->table_ : nullptr);
+    }
+
 private:
     friend class Document;
 

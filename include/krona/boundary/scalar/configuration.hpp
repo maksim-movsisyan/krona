@@ -1,13 +1,13 @@
 #pragma once
 
 #include <krona/config.hpp>
+#include <krona/boundary/parameter.hpp>
 
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace krona::boundary::scalar {
@@ -21,9 +21,6 @@ enum class Kind {
 
 /// @brief Stores the condition kind and its parameter before the configuration is bound to a mesh.
 struct ConditionConfig {
-    /// @brief A numeric constant or the path to a CSV profile.
-    using Parameter = std::variant<double, std::filesystem::path>;
-
     Kind kind = Kind::FixedValue; ///< Determines whether the parameter is a value, derivative or flux.
     Parameter parameter = 0.0;    ///< Data supplied for the selected kind.
 

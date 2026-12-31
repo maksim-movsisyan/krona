@@ -30,7 +30,7 @@ void wall_units(const Exec& exec) {
     check(!wall_units(gradient, bottom, R{1}, R{1}, R{0}).valid, "zero viscosity");
 }
 
-/// @brief Checks signed initial and incoming data, linear options and restart defaults.
+/// @brief Checks signed initial data, linear options and restart defaults.
 void configuration(const Exec&) {
     check(!parse_config("[flow]").turbulence, "laminar by default");
     const auto cfg = parse_config(R"(
@@ -39,8 +39,6 @@ nu_tilde = -0.25
 [flow.turbulence]
 model = "sa_neg"
 wall_distance = "graph"
-inlet = 0.125
-backflow = -0.5
 relaxation = 0.75
 absolute_tolerance = 0.25
 relative_tolerance = 0.0625
@@ -50,7 +48,7 @@ method = "linear"
 maximum_iterations = 37
 )");
     const auto& sa = cfg.turbulence.value();
-    check(cfg.initial.nu_tilde == -0.25 && sa.inlet == 0.125 && sa.backflow == -0.5, "signed data");
+    check(cfg.initial.nu_tilde == -0.25, "signed initial value");
     check(sa.wall_distance == mesh::host::WallDistanceMethod::Graph, "graph distance");
     const auto& equation = sa.solver.scalar;
     check(equation.outer.relaxation == 0.75 && equation.linear.maximum_iterations == 37, "solver settings");
@@ -81,6 +79,16 @@ void reject_tags(const Exec&) {
                        "[flow.turbulence]\nmodel='sa_neg'\nfield_tag=102");
 }
 
+/// @brief Rejects a global inlet value in the equation settings.
+void reject_inlet(const Exec&) {
+    (void)parse_config("[flow.initial]\nnu_tilde=0\n[flow.turbulence]\nmodel='sa_neg'\ninlet=1");
+}
+
+/// @brief Rejects a global reverse-flow value in the equation settings.
+void reject_backflow(const Exec&) {
+    (void)parse_config("[flow.initial]\nnu_tilde=0\n[flow.turbulence]\nmodel='sa_neg'\nbackflow=1");
+}
+
 /// @brief Rejects unused SA settings.
 void reject_disabled(const Exec&) { (void)parse_config("[flow.initial]\nnu_tilde=0"); }
 } // namespace sa_setup_tests
@@ -94,6 +102,7 @@ int main(int argc, char** argv) {
     const std::array cases{Case{"wall_units", wall_units}, Case{"configuration", sa_setup_tests::configuration},
                            Case{"reject_model", reject_model}, Case{"reject_viscosity", reject_viscosity},
                            Case{"reject_restart", reject_restart}, Case{"reject_tags", reject_tags},
+                           Case{"reject_inlet", reject_inlet}, Case{"reject_backflow", reject_backflow},
                            Case{"reject_disabled", reject_disabled}};
     return test::run(argc, argv, "transport.turbulence.setup", cases);
 }

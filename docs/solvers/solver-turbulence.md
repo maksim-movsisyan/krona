@@ -96,9 +96,8 @@ from each other and from all flow tags.
 
 ## Run from TOML
 
-Omit `[flow.turbulence]` to run the laminar solver. To enable SA-neg, start with the
-[channel example](../../examples/transport/incompressible/turbulent_channel/README.md).
-These are the additional settings for a uniform start.
+For laminar flow omit the turbulence tables from both files. For SA-neg set the model,
+numerical controls and initial state in `flow.toml`. A uniform start uses the following settings.
 
 ```toml
 [flow.initial]
@@ -108,8 +107,6 @@ nu_tilde = 0.0005
 
 [flow.turbulence]
 model = "sa_neg"
-inlet = 0.0005
-backflow = 0.0005
 wall_distance = "geometric"
 relaxation = 0.7
 relative_tolerance = 1e-6
@@ -124,11 +121,52 @@ method = "FGMRES"
 preconditioner = "RELAXATION"
 ```
 
-Set a positive `[flow.transport].dynamic_viscosity`. Supply `nu_tilde` explicitly, even for
-a zero start. All three working variable inputs are signed and use m²/s. Each velocity inlet
-uses `inlet`. At a pressure outlet `backflow` is needed only if the corrected flux points inward.
-The physical outlet must also allow reverse flow. The TOML values are uniform across patches.
-The [C++ boundary view](../transport/turbulence/boundary.md) also accepts per-patch profiles.
+Set a positive `[flow.transport].dynamic_viscosity`. Supply `[flow.initial].nu_tilde` explicitly,
+even for a zero start. All working variable values are signed and use m²/s.
+
+### Inlet and reverse flow
+
+In `bc.toml` set `nu_tilde` separately for each velocity inlet. The example below uses a CSV
+profile at the inlet and a constant for incoming fluid at a pressure outlet. Keep physical
+parameters before the corresponding nested tables. Match patch IDs and names to your mesh.
+
+```toml
+[[boundary_condition]]
+patch_id = 0
+name = "inlet"
+type = "VELOCITY_INLET"
+velocity = [1.0, 0.0, 0.0]
+
+[boundary_condition.turbulence]
+nu_tilde = "inlet.csv"
+
+[[boundary_condition]]
+patch_id = 1
+name = "outlet"
+type = "PRESSURE_OUTLET"
+pressure = 0.0
+
+[boundary_condition.backflow]
+type = "DIRECTION_TEMPERATURE"
+direction = [-1.0, 0.0, 0.0]
+
+[boundary_condition.backflow.turbulence]
+nu_tilde = 0.0005
+```
+
+Either value accepts a number or a [CSV profile](../boundary/boundary-physical.md).
+Rank zero resolves relative paths from its working directory. For unlabelled faces use
+`[unlabelled.turbulence]` or `[unlabelled.backflow.turbulence]` under the same rules.
+
+The default physical outlet rejects reverse flow and forbids a turbulence override.
+When the physical outlet permits reverse flow, omitting the entire backflow turbulence
+table is valid until a corrected face flux points inward. The convection operator then
+reports missing inflow data. For thermal runs also supply the physical inlet and backflow
+temperatures. The [projection](../transport/turbulence/boundary.md) sets zero on no-slip
+walls automatically. Do not add turbulence values to walls, symmetry faces or a separate
+`scalar.nu_tilde` table.
+
+### Wall distance and equation controls
 
 The application selects stationary and moving no-slip walls from the physical conditions,
 including those with CSV data. Slip and symmetry faces are excluded. Use `"geometric"` (default)

@@ -1,7 +1,7 @@
 #include <krona/boundary/scalar/config.hpp>
+#include <krona/boundary/detail/parameter_reader.hpp>
+#include <krona/boundary/patch_document.hpp>
 #include <krona/configuration/file.hpp>
-
-#include <unordered_set>
 
 namespace krona::boundary::scalar {
     
@@ -33,46 +33,37 @@ using configuration::Table;
     }
 
     ConditionConfig condition;
-    if (table.is_string(parameter)) {
-        const auto path = table.required<std::string>(parameter);
-        table.require(parameter, !path.empty() && path.find('\0') == std::string::npos,
-                      "expected a nonempty profile path without embedded NULs");
-        condition = {kind, std::filesystem::path{path}};
-    } else {
-        condition = {kind, table.required<double>(parameter)};
-    }
+    condition.kind = kind;
+    condition.parameter = table.required<Parameter>(parameter);
     table.finish();
     return condition;
 }
 
 } // namespace
 
-Configuration parse_config(const Table& root, std::string_view field) {
-    root.require("boundary_condition", !field.empty(), "field name must not be empty");
+Configuration parse_config(const PatchDocument& document, std::string_view field) {
+    document.root().require("boundary_condition", !field.empty(), "field name must not be empty");
     Configuration result;
     result.field = field;
-    const auto entries = root.tables("boundary_condition");
-    std::unordered_set<std::int64_t> seen;
-    result.patches.reserve(entries.size());
-    for (const auto& patch : entries) {
-        const auto id = patch.required<std::int64_t>("patch_id");
-        patch.require("patch_id", id >= 0, "patch_id must be a nonnegative integer");
-        if (!seen.insert(id).second) patch.error("patch_id", "duplicate patch_id " + std::to_string(id));
-        auto name = patch.required<std::string>("name");
-        const auto scalar = patch.optional_table("scalar");
-        if (!scalar) patch.error("scalar", "missing scalar condition table");
+    result.patches.reserve(document.patches().size());
+    for (const auto& patch : document.patches()) {
+        const auto scalar = patch.table.optional_table("scalar");
+        if (!scalar) patch.table.error("scalar", "missing scalar condition table");
         scalar->require(field, scalar->contains(field), "missing scalar condition table");
-        auto condition = parse_condition(scalar->table(field));
-        result.patches.push_back({id, std::move(name), std::move(condition)});
+        result.patches.push_back({patch.id, patch.name, parse_condition(scalar->table(field))});
     }
 
-    if (const auto faces = root.optional_table("unlabelled")) {
+    if (const auto& faces = document.unlabelled()) {
         if (const auto scalar = faces->optional_table("scalar")) {
             if (const auto selected = scalar->optional_table(field))
                 result.unlabelled = parse_condition(*selected);
         }
     }
     return result;
+}
+
+Configuration parse_config(const Table& root, std::string_view field) {
+    return parse_config(PatchDocument{root}, field);
 }
 
 Configuration parse_config(std::string_view text, std::string_view field) {

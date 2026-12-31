@@ -821,6 +821,14 @@ krona_interface(transport_scalar krona::transport_scalar_diffusion
 krona_interface(transport_turbulence_boundary krona::transport_turbulence
                 krona::boundary_physical_ops krona::transport_scalar_convection)
 
+add_library(krona_transport_turbulence_config STATIC src/transport/turbulence/boundary.cpp)
+add_library(krona::transport_turbulence_config ALIAS krona_transport_turbulence_config)
+krona_public_headers(krona_transport_turbulence_config PUBLIC)
+target_compile_features(krona_transport_turbulence_config PUBLIC cxx_std_20)
+target_link_libraries(krona_transport_turbulence_config
+    PUBLIC krona::boundary_physical
+    PRIVATE krona::warnings krona::configuration_mpi)
+
     #========================= 
     #=== VISCOUS TRANSPORT ===
     #=========================

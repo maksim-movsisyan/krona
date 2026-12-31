@@ -95,9 +95,10 @@ foreach(case IN ITEMS wall_units configuration)
         SERIAL)
 endforeach()
 
-set(setup_failures reject_model reject_viscosity reject_restart reject_tags reject_disabled)
+set(setup_failures reject_model reject_viscosity reject_restart reject_tags reject_disabled reject_inlet reject_backflow)
 set(setup_messages "model must be sa_neg" "requires positive flow.transport.dynamic_viscosity"
-    "mutually exclusive" "unexpected key 'field_tag'" "nu_tilde settings require")
+    "mutually exclusive" "unexpected key 'field_tag'" "nu_tilde settings require"
+    "unexpected key 'inlet'" "unexpected key 'backflow'")
 foreach(case message IN ZIP_LISTS setup_failures setup_messages)
     krona_add_expect_failure_test(
         NAME "transport.turbulence.setup.${case}"
@@ -108,4 +109,31 @@ foreach(case message IN ZIP_LISTS setup_failures setup_messages)
         LABELS "transport;turbulence;validation"
         TIMEOUT 60
         SERIAL)
+endforeach()
+
+add_executable(krona_test_turbulence_boundary_config test_boundary_config.cpp)
+target_link_libraries(krona_test_turbulence_boundary_config PRIVATE
+    krona_test_harness krona::configuration krona::transport_turbulence_config krona::boundary_scalar krona::warnings)
+
+foreach(case IN ITEMS shared invalid ownership generated)
+    krona_add_test(
+        NAME "transport.turbulence.boundary.config.${case}"
+        TARGET krona_test_turbulence_boundary_config
+        CASE "${case}"
+        LABELS "transport;turbulence;boundary;configuration"
+        TIMEOUT 60
+        SERIAL)
+endforeach()
+
+foreach(ranks IN ITEMS 1 2)
+    krona_add_test(
+        NAME "transport.turbulence.boundary.config.profiles.np${ranks}"
+        TARGET krona_test_turbulence_boundary_config
+        CASE profiles
+        RANKS "${ranks}"
+        LABELS "transport;turbulence;boundary;configuration;mpi"
+        TIMEOUT 90
+        SERIAL)
+    set_tests_properties("transport.turbulence.boundary.config.profiles.np${ranks}" PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endforeach()

@@ -85,6 +85,12 @@ one field of a shared boundary file checks just that field. This lets a second
 reader consume another field without reparsing the file. See
 [scalar boundary conditions](../boundary/boundary-scalar.md).
 
+Use `table.finish_except("scalar")` when a component owns the entire patch except for
+a separately managed child table. The child must be a table if present. A later
+`root.finish()` still checks that every entry under it has been read. The
+[physical reader](../boundary/boundary-physical.md) performs this check on the patch
+after the active model has consumed its own settings.
+
 Local failures throw `configuration::Error`. A diagnostic identifies the source,
 line and column when available, and the qualified path. Indices start at zero,
 as in `bc.toml:12:9 boundary_condition[1].scalar.dye.value`. Missing keys use the

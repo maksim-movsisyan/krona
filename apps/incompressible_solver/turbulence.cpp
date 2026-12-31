@@ -1,37 +1,27 @@
 #include "turbulence.hpp"
 #include "turbulence_kernels.hpp"
 
+#include <krona/boundary/detail/config_binding.hpp>
+#include <krona/boundary/physical/classification.hpp>
 #include <krona/mesh/host/aux_connectivity.hpp>
 #include <krona/mesh/host/mesh_part.hpp>
 
 namespace krona::apps::incompressible_solver {
 
-void WallPatches::prepare(const mesh::host::MeshPart& host, mesh::host::MeshAuxConnectivity& connectivity,
-                          mesh::host::MeshAuxGeometry& geometry, const boundary::physical::Configuration& bc,
-                          const transport::incompressible::TurbulenceConfiguration& options, mpi::CommView comm) {
+void WallPatches::classify(const boundary::PatchCatalog& catalog, const boundary::physical::Configuration& bc) {
     namespace ph = boundary::physical;
-    // Use the replicated catalog even on ranks with no local wall faces.
-    const auto classify = [&](const auto& condition) {
-        using Type = std::remove_cvref_t<decltype(condition)>;
-        if constexpr (std::is_same_v<Type, ph::VelocityInlet<double>>)
-            mpi::require(options.inlet.has_value(), "SA-neg: provide flow.turbulence.inlet for a velocity inlet");
-        return ph::is_no_slip_wall<Type, double>;
-    };
-    const auto is_wall = [&](const ph::ConfigCondition& condition) {
-        if (const auto* profile = std::get_if<ph::TabulatedConditionConfig>(&condition))
-            return std::visit(classify, profile->numeric);
-        return std::visit(classify, condition);
-    };
-    labelled.assign(host.patches.size(), 0);
-    for (const auto& patch : bc.patches) {
-        const auto id = static_cast<std::size_t>(patch.patch_id);
-        mpi::require(id < host.patches.size() && host.patches[id].name == patch.name,
-                     "SA-neg: boundary patch ID or name does not match the mesh");
-        labelled[id] = static_cast<std::uint8_t>(is_wall(patch.condition));
-    }
-    unlabelled = bc.unlabelled && is_wall(*bc.unlabelled);
+    labelled.resize(catalog.patches().size());
+    boundary::detail::bind_configured_patches(catalog, bc.patches, [&](const auto& patch, boundary::PatchRange range) {
+        labelled[static_cast<std::size_t>(range.patch_id)] = ph::classify(patch.condition).role == ph::Role::NoSlipWall;
+    });
+    unlabelled = bc.unlabelled && ph::classify(*bc.unlabelled).role == ph::Role::NoSlipWall;
+}
+
+void WallPatches::prepare(const mesh::host::MeshPart& host, mesh::host::MeshAuxConnectivity& connectivity,
+                          mesh::host::MeshAuxGeometry& geometry, mesh::host::WallDistanceMethod method,
+                          mpi::CommView comm) const {
     const auto stats = geometry.add_wall_distance(host, connectivity, comm, labelled,
-        {.method = options.wall_distance, .include_unlabelled = unlabelled});
+        {.method = method, .include_unlabelled = unlabelled});
     mpi::require(stats.converged, "SA-neg: wall distance did not converge");
     mpi::require(!stats.unreachable_owned, "SA-neg: every cell needs a reachable no-slip wall");
 }
