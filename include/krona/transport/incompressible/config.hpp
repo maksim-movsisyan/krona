@@ -29,12 +29,10 @@ struct ThermalConfiguration {
     ComputeReal source = 0;                                                ///< Volumetric heat addition in W/m^3.
 };
 
-/// @brief Controls for the SA-neg equation and its incoming fluid.
+/// @brief Controls for the SA-neg equation and wall distance calculation.
 struct TurbulenceConfiguration {
     mesh::host::WallDistanceMethod wall_distance
             = mesh::host::WallDistanceMethod::Geometric;                   ///< Distance to no-slip walls.
-    std::optional<ComputeReal> inlet;                                      ///< Working variable at velocity inlets.
-    std::optional<ComputeReal> backflow;                                   ///< Working variable on incoming pressure outlet faces.
     solvers::turbulence::Options solver;                                   ///< Scalar solve and nonlinear stopping criteria.
 };
 

@@ -98,6 +98,15 @@ For a model with several parameters, return a struct from `decode` and use that 
 For local input, use `cfg::Document::read("bc.toml")`. For MPI, use `cfg::read_file("bc.toml", comm)`
 and run the decoder inside `krona::mpi::guarded`.
 
+## Use another model’s condition
+
+When a field depends on the flow, pass the physical conditions to the second overload of `decode_conditions`.
+The callback gets the patch table and the physical condition for that patch.
+Keep the physical conditions in file order until decoding finishes.
+
+For example, the [SA decoder](../../src/transport/turbulence/boundary/sa_config.cpp) reads
+`nu_tilde` on inlets and derives the wall condition from the flow.
+
 ## What gets checked
 
 - The constructor checks IDs and names. It keeps all other settings available for each model.

@@ -3,6 +3,7 @@
 #include <krona/boundary/physical/profiles.hpp>
 #include <krona/boundary/projected_view.hpp>
 #include <krona/transport/scalar/convection/types.hpp>
+#include <krona/transport/turbulence/boundary/inflow.hpp>
 
 #include <type_traits>
 #include <utility>
@@ -79,27 +80,21 @@ struct ProjectVariable {
         } else if constexpr (bp::is_slip_or_symmetry<C, Real> || std::is_same_v<C, bp::SupersonicOutlet>) {
             emit(bs::NormalGradient<Real>{});
         } else if constexpr (std::is_same_v<C, bp::PressureOutlet<Real>>) {
-            if constexpr (std::is_same_v<Backflow, std::monostate>) {
-                emit(bs::NormalGradient<Real>{});
-            } else {
-                select_patch(backflow, range, [&](const auto& value) {
+            select_patch(backflow, range, [&](const auto& value) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(value)>, std::monostate>)
+                    emit(bs::NormalGradient<Real>{});
+                else
                     emit(scalar::convection::Outlet{BackflowValue{condition, value}});
-                });
-            }
-        } else if constexpr (std::is_same_v<C, bp::VelocityInlet<Real>> ||
-                             std::is_same_v<C, bp::TotalConditionsInlet<Real>> ||
-                             std::is_same_v<C, bp::SupersonicInlet<Real>> ||
-                             std::is_same_v<C, bp::FarField<Real>>) {
-            if constexpr (std::is_same_v<Inlet, std::monostate>) {
-                mpi::fatal("Turbulence boundary: missing inlet or far-field value");
-            } else {
-                select_patch(inlet, range, [&](const auto& value) {
-                    if constexpr (std::is_same_v<C, bp::FarField<Real>>)
-                        emit(scalar::convection::Outlet{value});
-                    else
-                        emit(bs::fixed_value<Real>(value));
-                });
-            }
+            });
+        } else if constexpr (requires_inlet<C, Real>) {
+            select_patch(inlet, range, [&](const auto& value) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(value)>, std::monostate>)
+                    mpi::fatal("Turbulence boundary: missing inlet or far-field value");
+                else if constexpr (std::is_same_v<C, bp::FarField<Real>>)
+                    emit(scalar::convection::Outlet{value});
+                else
+                    emit(bs::fixed_value<Real>(value));
+            });
         } else {
             mpi::fatal("Turbulence boundary: unsupported physical condition");
         }

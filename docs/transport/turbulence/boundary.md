@@ -4,6 +4,63 @@ Use the physical patches you already set up for the flow. Each turbulence equati
 
 Link `krona::transport_turbulence_boundary` for these adapters. The local models alone only need `krona::transport_turbulence`.
 
+## Read SA data from bc.toml
+
+The incompressible solver reads these tables only when `[flow.turbulence]` selects `model = "sa_neg"`.
+Laminar runs ignore them. Each inlet or far field needs a signed `nu_tilde` in m²/s.
+
+```toml
+[[boundary]]
+patch_id = 0
+name = "inlet"
+[boundary.physical]
+type = "VELOCITY_INLET"
+velocity = [1, 0, 0]
+[boundary.turbulence]
+nu_tilde = "inlet.csv"
+
+[[boundary]]
+patch_id = 1
+name = "outlet"
+[boundary.physical]
+type = "PRESSURE_OUTLET"
+pressure = 0
+[boundary.physical.backflow]
+type = "DIRECTION_TEMPERATURE"
+direction = [-1, 0, 0]
+[boundary.turbulence]
+nu_tilde = 0.0005
+```
+
+Use `[unlabelled.turbulence]` for faces without a label.
+Omit turbulence settings on walls, symmetry planes, supersonic outlets and outlets that forbid backflow.
+On a pressure outlet that allows backflow, omitting the value is safe as long as no face takes in fluid.
+If a face does take in fluid, convection reports a missing inflow value.
+
+Use the same [CSV format](../../boundary/boundary-physical.md#tabulated-parameters) as for physical data.
+Rank zero resolves paths from its working directory. Every rank participates in loading, even if a patch has no local faces.
+
+## Bind the configuration in C++
+
+Link `krona::transport_turbulence_config` and `krona::boundary_physical`.
+Pass the [shared input](../../boundary/configuration.md#use-the-built-in-decoders) and the physical conditions
+in file order. Here `flow_bc` is the finalized physical manager for that input.
+
+```cpp
+#include <krona/transport/turbulence/boundary/inflow_values.hpp>
+#include <krona/transport/turbulence/boundary/sa_config.hpp>
+#include <krona/transport/turbulence/boundary/spalart_allmaras.hpp>
+#include <functional>
+
+namespace turb = krona::transport::turbulence;
+const auto config = turb::sa::decode_config(input, physical);
+const turb::InflowValues<Exec, Real> values(config, flow_bc.catalog(), host, comm, exec);
+const auto patches = turb::sa::boundary_view(flow_bc, std::cref(values), std::cref(values));
+```
+
+`values` samples each CSV once at local face centroids. Both selectors use the same table of patch values.
+Keep `values` and `flow_bc` alive until all work on `patches` finishes.
+
 ## One SA equation
 
 ```cpp

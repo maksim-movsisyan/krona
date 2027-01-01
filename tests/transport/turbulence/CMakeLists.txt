@@ -37,12 +37,15 @@ foreach(case IN ITEMS positive negative zero rotation jacobian conservative inpu
         SERIAL)
 endforeach()
 
+configure_file(bc.toml bc.toml COPYONLY)
+configure_file(inflow.csv inflow.csv COPYONLY)
 add_executable(krona_test_turbulence_boundary test_boundary.cpp)
 target_link_libraries(krona_test_turbulence_boundary PRIVATE
     krona_test_harness krona::transport_turbulence_boundary krona::transport_scalar_diffusion
-    krona::transport_incompressible krona::mesh_host)
+    krona::transport_incompressible krona::mesh_host krona::transport_turbulence_config
+    krona::boundary_physical krona::configuration_mpi)
 
-foreach(case IN ITEMS faces fluxes profiles open temperature)
+foreach(case IN ITEMS faces fluxes profiles open temperature configured input)
     krona_add_test(
         NAME "transport.turbulence.boundary.${case}"
         TARGET krona_test_turbulence_boundary
@@ -52,7 +55,7 @@ foreach(case IN ITEMS faces fluxes profiles open temperature)
         SERIAL)
 endforeach()
 
-foreach(case IN ITEMS faces fluxes)
+foreach(case IN ITEMS faces fluxes configured)
     krona_add_test(
         NAME "transport.turbulence.boundary.${case}.mpi2"
         TARGET krona_test_turbulence_boundary
@@ -95,9 +98,11 @@ foreach(case IN ITEMS wall_units configuration)
         SERIAL)
 endforeach()
 
-set(setup_failures reject_model reject_viscosity reject_restart reject_tags reject_disabled)
+set(setup_failures reject_model reject_viscosity reject_restart reject_tags reject_disabled
+    reject_inlet_setting reject_backflow_setting)
 set(setup_messages "model must be sa_neg" "requires positive flow.transport.dynamic_viscosity"
-    "mutually exclusive" "tags must not overlap" "nu_tilde settings require")
+    "mutually exclusive" "tags must not overlap" "nu_tilde settings require"
+    "unexpected key 'inlet'" "unexpected key 'backflow'")
 foreach(case message IN ZIP_LISTS setup_failures setup_messages)
     krona_add_expect_failure_test(
         NAME "transport.turbulence.setup.${case}"

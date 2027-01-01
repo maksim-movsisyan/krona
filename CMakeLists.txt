@@ -544,9 +544,9 @@ endif()
 #==================================================================
 #==================================================================
 
-    #================================
-    #=== CONFIGURATION FILE UTILS ===
-    #================================
+#================================
+#=== CONFIGURATION FILE UTILS ===
+#================================
 krona_interface(toml_config krona::tomlplusplus krona::mpi)
 
 add_library(krona_configuration STATIC
@@ -845,6 +845,13 @@ krona_interface(transport_scalar krona::transport_scalar_diffusion
 
 krona_interface(transport_turbulence_boundary krona::transport_turbulence
                 krona::boundary_physical_ops krona::transport_scalar_convection)
+
+add_library(krona_transport_turbulence_config STATIC src/transport/turbulence/boundary/sa_config.cpp)
+add_library(krona::transport_turbulence_config ALIAS krona_transport_turbulence_config)
+krona_public_headers(krona_transport_turbulence_config PUBLIC)
+target_link_libraries(krona_transport_turbulence_config
+    PUBLIC krona::transport_turbulence_boundary krona::boundary_configuration krona::boundary_config_io
+    PRIVATE krona::warnings)
 
     #========================= 
     #=== VISCOUS TRANSPORT ===

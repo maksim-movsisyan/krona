@@ -1,0 +1,42 @@
+[mesh]
+name = "SAChannel"
+scale = 1.0
+vertices = [
+  [0.0, 0.0, 0.0],
+  [4.0, 0.0, 0.0],
+  [4.0, 1.0, 0.0],
+  [0.0, 1.0, 0.0],
+  [0.0, 0.0, 0.2],
+  [4.0, 0.0, 0.2],
+  [4.0, 1.0, 0.2],
+  [0.0, 1.0, 0.2],
+]
+
+[[blocks]]
+name = "channel"
+vertices = [0, 1, 2, 3, 4, 5, 6, 7]
+cells = [40, 32, 1]
+grading_type = ["uniform", "tanh_both", "uniform"]
+grading = [1.0, 3.15, 1.0]
+
+[[boundaries]]
+name = "inlet"
+faces = [[3, 0, 4, 7]]
+
+[[boundaries]]
+name = "outlet"
+faces = [[1, 2, 6, 5]]
+
+[[boundaries]]
+name = "walls"
+faces = [
+  [0, 1, 5, 4],
+  [2, 3, 7, 6],
+]
+
+[[boundaries]]
+name = "symmetry"
+faces = [
+  [0, 3, 2, 1],
+  [4, 5, 6, 7],
+]

@@ -108,8 +108,6 @@ nu_tilde = 0.0005
 
 [flow.turbulence]
 model = "sa_neg"
-inlet = 0.0005
-backflow = 0.0005
 wall_distance = "geometric"
 relaxation = 0.7
 relative_tolerance = 1e-6
@@ -126,11 +124,13 @@ method = "FGMRES"
 preconditioner = "RELAXATION"
 ```
 
-Set a positive `[flow.transport].dynamic_viscosity`. Supply `nu_tilde` explicitly, even for
-a zero start. All three working variable inputs are signed and use m²/s. Each velocity inlet
-uses `inlet`. At a pressure outlet `backflow` is needed only if the corrected flux points inward.
-The physical outlet must also allow reverse flow. The TOML values are uniform across patches.
-The [C++ boundary view](../transport/turbulence/boundary.md) also accepts per-patch profiles.
+Set a positive `dynamic_viscosity` in `[flow.transport]`. For a uniform start, set
+`nu_tilde` in `[flow.initial]` even if it is zero. All values of `nu_tilde` are signed and use m²/s.
+
+In [bc.toml](../../examples/transport/incompressible/turbulent_channel/bc.toml), add a
+`[boundary.turbulence]` table to each velocity inlet. Set `nu_tilde` to a number or a CSV path.
+A pressure outlet can have its own value for incoming fluid.
+See [SA boundary settings](../transport/turbulence/boundary.md#read-sa-data-from-bctoml).
 
 The application selects stationary and moving no-slip walls from the physical conditions,
 including those with CSV data. Slip and symmetry faces are excluded. Use `"geometric"` (default)

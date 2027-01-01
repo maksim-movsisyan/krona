@@ -361,7 +361,7 @@ void read_turbulence(Configuration& config, const toml::table& flow, const TomlR
     auto& equation = sa.solver.scalar;
     inherit_flow_options(equation, config.solver);
     const auto& table = reader.table(flow, "turbulence");
-    reader.check_keys(table, {"model", "wall_distance", "inlet", "backflow", "reconstruction", "relaxation",
+    reader.check_keys(table, {"model", "wall_distance", "reconstruction", "relaxation",
                               "relative_tolerance", "absolute_tolerance", "field_tag", "gradient_tag"}, "flow.turbulence");
     if (reader.nonempty_string(table, "model") != "sa_neg")
         reader.error("flow.turbulence.model must be sa_neg");
@@ -372,10 +372,6 @@ void read_turbulence(Configuration& config, const toml::table& flow, const TomlR
                                              {{"geometric", Method::Geometric}, {"graph", Method::Graph}});
     if (config.initial.snapshot.empty())
         config.initial.nu_tilde = checked_real<StorageReal>(reader.number(initial, "nu_tilde"), "flow.initial.nu_tilde", reader);
-    if (table.contains("inlet"))
-        sa.inlet = checked_real<ComputeReal>(reader.number(table, "inlet"), "flow.turbulence.inlet", reader);
-    if (table.contains("backflow"))
-        sa.backflow = checked_real<ComputeReal>(reader.number(table, "backflow"), "flow.turbulence.backflow", reader);
     equation.outer.relaxation = reader.number(table, "relaxation", equation.outer.relaxation);
     if (!(equation.outer.relaxation > 0 && equation.outer.relaxation <= 1))
         reader.error("flow.turbulence.relaxation must be in (0, 1]");

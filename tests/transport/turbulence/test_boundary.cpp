@@ -1,4 +1,8 @@
 #include <krona/transport/turbulence/boundary/spalart_allmaras.hpp>
+#include <krona/transport/turbulence/boundary/inflow_values.hpp>
+#include <krona/transport/turbulence/boundary/sa_config.hpp>
+#include <krona/boundary/physical/config.hpp>
+#include <krona/configuration/file.hpp>
 
 #include <krona/boundary/physical/manager.hpp>
 #include <krona/boundary/scalar/fill.hpp>
@@ -12,6 +16,7 @@
 #include <solvers/incompressible/mesh_helpers.hpp>
 
 #include <array>
+#include <functional>
 #include <utility>
 #include <variant>
 
@@ -220,6 +225,67 @@ void profiles(const Exec& exec) {
     }
 }
 
+/// @brief Checks a signed CSV inlet and a different reverse-flow value in the same calculation.
+/// @param exec Execution instance shared by the mesh and both equations.
+void configured(const Exec& exec) {
+    Box box(exec);
+    const boundary::Configuration input{configuration::read_file("bc.toml", box.comm)};
+    const auto flow = bp::decode_config(input);
+    const auto config = turb::sa::decode_config(input, flow);
+    box.flow.configure(flow);
+    box.flow.finalize();
+    const auto& mesh = box.mesh.host;
+    const turb::InflowValues<Exec, R> values(config, box.flow.catalog(), mesh, box.comm, exec);
+    const auto view = turb::sa::boundary_view(box.flow, std::cref(values), std::cref(values));
+    const auto q = box.fill(view, 0);
+    for (LocalIndex f = mesh.n_inner_faces; f < mesh.n_faces; ++f) {
+        const auto face = static_cast<std::size_t>(f);
+        const auto id = mesh.face_patch[face];
+        const R expected = id == 0 ? 2*static_cast<R>(mesh.face_centroid_y[face]) - 2 :
+                           (id == 2 || id == 3 ? 0 : 3);
+        check(q(mesh.n_cells + f - mesh.n_inner_faces) == expected, "configured face value");
+    }
+    const auto conv = convection(box, view, 0);
+    for (std::size_t i = 0; i < view.owned_cells(); ++i) {
+        const auto x = mesh.cell_centroid_x[i];
+        const auto y = mesh.cell_centroid_y[i];
+        const R outlet = y < 1 ? R{-0.5} : (y < 2 ? 0 : -3);
+        const R expected = x < 1 ? 2*(2*static_cast<R>(y) - 2) : (x > 3 ? outlet : 0);
+        check(conv(i) == expected, "only incoming mass uses the outlet parameter");
+    }
+}
+
+/// @brief Checks that flow-only runs ignore SA data and SA diagnoses the selected key.
+void input(const Exec&) {
+    const auto decode = [](std::string_view text) {
+        const boundary::Configuration data{configuration::Document::parse(text)};
+        return turb::sa::decode_config(data, bp::decode_config(data));
+    };
+    const auto rejected = [](std::string_view text, std::string_view path) {
+        const boundary::Configuration data{configuration::Document::parse(text)};
+        const auto physical = bp::decode_config(data);
+        try {
+            (void)turb::sa::decode_config(data, physical);
+        } catch (const configuration::Error& error) {
+            check(error.path == path, error.what());
+            return;
+        }
+        check(false, "invalid SA input accepted");
+    };
+    const std::string inlet = "[unlabelled.physical]\ntype='VELOCITY_INLET'\nvelocity=[1,0,0]\n";
+    const std::string outlet = "[unlabelled.physical]\ntype='PRESSURE_OUTLET'\npressure=0\n";
+    const std::string settings = "[unlabelled.turbulence]\nnu_tilde=";
+    const auto first = decode(inlet + settings + "0.125");
+    check(std::get<double>(*first.unlabelled->value) == 0.125, "unlabelled inlet");
+    const auto second = decode(outlet + "backflow={type='DIRECTION_TEMPERATURE',direction=[-1,0,0]}\n");
+    check(second.unlabelled && !second.unlabelled->value, "outlet may omit inflow data");
+    rejected(inlet, "unlabelled");
+    rejected(inlet + settings + "false", "unlabelled.turbulence.nu_tilde");
+    rejected(inlet + settings + "0\nextra=1", "unlabelled.turbulence.extra");
+    rejected(outlet + settings + "1", "unlabelled.turbulence.nu_tilde");
+    rejected("[unlabelled.physical]\ntype='SYMMETRY'\n" + settings + "1", "unlabelled.turbulence.nu_tilde");
+}
+
 /// @brief Checks ambient inflow and both kinds of compressible inlet using physical patch types.
 /// @param exec Execution instance for the test.
 void open_faces(const Exec& exec) {
@@ -304,6 +370,7 @@ int main(int argc, char** argv) {
     using krona::test::Case;
     const std::array cases{
         Case{"faces", faces}, Case{"fluxes", fluxes}, Case{"profiles", profiles},
+        Case{"configured", configured}, Case{"input", input},
         Case{"open", open_faces}, Case{"temperature", temperature}, Case{"reject_inlet", reject_inlet},
         Case{"reject_missing", reject_missing}, Case{"reject_reverse", reject_reverse}, Case{"reject_range", reject_range}};
     return krona::test::run(argc, argv, "transport.turbulence.boundary", cases);

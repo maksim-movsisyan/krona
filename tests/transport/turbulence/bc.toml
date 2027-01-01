@@ -1,0 +1,50 @@
+# Out of order to check the mapping from file order to mesh IDs.
+[[boundary]]
+patch_id = 1
+name = "xp"
+[boundary.physical]
+type = "PRESSURE_OUTLET"
+pressure = 0
+[boundary.physical.backflow]
+type = "DIRECTION_TEMPERATURE"
+direction = [-1, 0, 0]
+temperature = 295
+[boundary.turbulence]
+nu_tilde = -0.5
+
+[[boundary]]
+patch_id = 0
+name = "xm"
+[boundary.physical]
+type = "VELOCITY_INLET"
+velocity = [1, 0, 0]
+temperature = 310
+[boundary.turbulence]
+nu_tilde = "inflow.csv"
+[boundary.scalar.unused]
+type = false
+
+[[boundary]]
+patch_id = 2
+name = "ym"
+[boundary.physical]
+type = "ADIABATIC_WALL"
+
+[[boundary]]
+patch_id = 3
+name = "yp"
+[boundary.physical]
+type = "ISOTHERMAL_WALL"
+temperature = 320
+
+[[boundary]]
+patch_id = 4
+name = "zm"
+[boundary.physical]
+type = "SYMMETRY"
+
+[[boundary]]
+patch_id = 5
+name = "zp"
+[boundary.physical]
+type = "SLIP_WALL"
