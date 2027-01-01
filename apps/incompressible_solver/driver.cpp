@@ -5,11 +5,14 @@
 #include "turbulence.hpp"
 
 #include <krona/solvers/turbulence/spalart_allmaras.hpp>
+#include <krona/transport/turbulence/boundary/inflow_values.hpp>
+#include <krona/transport/turbulence/boundary/sa_config.hpp>
 #include <krona/transport/turbulence/boundary/spalart_allmaras.hpp>
 #include "../krona.hpp"
 
 #include <krona/boundary/physical/config.hpp>
 #include <krona/boundary/physical/tabulated_config.hpp>
+#include <krona/configuration/file.hpp>
 #include <krona/fields/field_storage.hpp>
 #include <krona/io/solver_mesh/hdf5_reader.hpp>
 #include <krona/mesh/device/aux_storage.hpp>
@@ -22,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <string>
@@ -35,6 +39,7 @@ using Exec = execution::ExecutionSpace;
 using Real = ComputeReal;
 using Scheme = numerics::time::Scheme;
 namespace inc = transport::incompressible;
+namespace turb = transport::turbulence;
 
 /// @brief Reports already reduced residuals as each SIMPLE iteration finishes on rank zero.
 /// @param record Diagnostics of the completed iteration.
@@ -67,7 +72,10 @@ void report_result(const si::SolveResult& result) {
 template<class Model>
 int run_case(Model model, const inc::Configuration& config, const Options& options, mpi::CommView comm) {
     const auto& settings = config.solver;
-    const auto bc = ph::read_config(options.boundary, comm);
+    const boundary::Configuration input{configuration::read_file(options.boundary, comm)};
+    const auto bc = ph::decode_config(input);
+    std::optional<turb::sa::Configuration> sa_bc;
+    if (config.turbulence) sa_bc = turb::sa::decode_config(input, bc);
     const auto directory = options.output_directory.empty() ? config.output.directory
                                                             : std::filesystem::path{options.output_directory};
     const std::string final_name = "incompressible.h5";
@@ -85,7 +93,7 @@ int run_case(Model model, const inc::Configuration& config, const Options& optio
     auto host_geom = mesh::host::build_aux_geometry(host, mask);
     auto host_conn = mesh::host::build_aux_connectivity(host, mesh::AuxConnType::CellFaces);
     WallPatches walls;
-    if (config.turbulence) walls.prepare(host, host_conn, host_geom, bc, *config.turbulence, comm);
+    if (config.turbulence) walls.prepare(host, host_conn, host_geom, bc, config.turbulence->wall_distance, comm);
     const mesh::device::MeshStorage device(host, {}, exec);
     const mesh::device::AuxConnectivityStorage connectivity(host_conn, exec);
     const mesh::device::AuxGeometryStorage geometry(host_geom, exec);
@@ -112,9 +120,11 @@ int run_case(Model model, const inc::Configuration& config, const Options& optio
         t = temperature->view();
     }
     const transport::UniformCoefficient<Real> viscosity{config.dynamic_viscosity};
+    std::optional<turb::InflowValues<Exec, Real>> inflow;
     std::optional<solvers::turbulence::SpalartAllmaras<>> sa;
     std::optional<decltype(pressure.view())> q;
     if (config.turbulence) {
+        inflow.emplace(*sa_bc, layout.catalog(), host, comm, exec);
         const auto& controls = config.turbulence->solver;
         sa.emplace(host, device.view(), connectivity.view(), geometry.view(), device.halo_plan(),
                    viscosity, controls, comm, exec);
@@ -152,9 +162,7 @@ int run_case(Model model, const inc::Configuration& config, const Options& optio
     // Use the same choice of material for steady runs and every physical step.
     const auto with_material = [&](const auto& solve_flow) {
         if (!sa) return solve_flow(viscosity);
-        const auto& input = *config.turbulence;
-        const auto patches = transport::turbulence::sa::boundary_view(
-            boundary, input.inlet.value_or(Real{0}), BackflowProfile{input.backflow});
+        const auto patches = turb::sa::boundary_view(boundary, std::cref(*inflow), std::cref(*inflow));
         return solve_flow(si::CoupledTransport{*sa, patches});
     };
 

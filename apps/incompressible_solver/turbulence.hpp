@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../snapshot_writer.hpp"
-#include <krona/boundary/context.hpp>
 #include <krona/boundary/physical/config.hpp>
 #include <krona/fields/field_storage.hpp>
 #include <krona/mesh/device/aux_view.hpp>
@@ -9,23 +8,6 @@
 #include <krona/transport/incompressible/config.hpp>
 
 namespace krona::apps::incompressible_solver {
-
-/// @brief Reads an optional value only when fluid enters through a pressure outlet.
-struct BackflowProfile {
-    ComputeReal value; ///< Signed working variable or the missing-inflow marker.
-
-    /// @brief Keeps an omitted value valid for outflow.
-    /// @param input Working variable prescribed for reverse flow, if any.
-    explicit BackflowProfile(std::optional<ComputeReal> input)
-        : value(input.value_or(Kokkos::quiet_NaN_v<ComputeReal>)) {}
-
-    /// @brief Lets convection report a missing value on incoming faces.
-    /// @param face Incoming face selected by the corrected flux.
-    /// @return Signed value, or NaN when no backflow data were supplied.
-    KOKKOS_INLINE_FUNCTION ComputeReal operator()([[maybe_unused]] const boundary::FaceContext<ComputeReal>& face) const {
-        return value;
-    }
-};
 
 /// @brief Uses the same no-slip patches for wall distance and wall output.
 struct WallPatches {
@@ -35,11 +17,11 @@ struct WallPatches {
     /// @brief Selects walls from the physical conditions and computes cell distances.
     /// @param host,connectivity,geometry Host mesh and its auxiliary data.
     /// @param bc Physical patches, including any CSV overrides.
-    /// @param options Inlet values and wall distance method.
+    /// @param method Method for computing wall distance.
     /// @param comm Mesh communicator.
     void prepare(const mesh::host::MeshPart& host, mesh::host::MeshAuxConnectivity& connectivity,
                  mesh::host::MeshAuxGeometry& geometry, const boundary::physical::Configuration& bc,
-                 const transport::incompressible::TurbulenceConfiguration& options, mpi::CommView comm);
+                 mesh::host::WallDistanceMethod method, mpi::CommView comm);
 };
 
 /// @brief Owns reusable output buffers for quantities derived from the accepted fields.

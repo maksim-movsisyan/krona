@@ -1,0 +1,40 @@
+[[boundary]]
+patch_id = 0
+name = "inlet"
+
+[boundary.physical]
+type = "VELOCITY_INLET"
+velocity = [1.0, 0.0, 0.0]
+
+[boundary.turbulence]
+nu_tilde = 0.0005                  # Inlet value in m²/s. A CSV path is also valid.
+
+[[boundary]]
+patch_id = 1
+name = "outlet"
+
+[boundary.physical]
+type = "PRESSURE_OUTLET"
+pressure = 0.0
+
+[boundary.physical.backflow]
+type = "DIRECTION_TEMPERATURE"
+direction = [-1.0, 0.0, 0.0]
+
+[boundary.turbulence]
+nu_tilde = 0.0005                  # Used only where fluid enters through the outlet.
+
+[[boundary]]
+patch_id = 2
+name = "walls"
+
+[boundary.physical]
+type = "ADIABATIC_WALL"
+velocity = [0.0, 0.0, 0.0]
+
+[[boundary]]
+patch_id = 3
+name = "symmetry"
+
+[boundary.physical]
+type = "SYMMETRY"

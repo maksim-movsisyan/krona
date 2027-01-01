@@ -1,4 +1,5 @@
 #include <harness/host_runner.hpp>
+#include <krona/boundary/decode_conditions.hpp>
 #include <krona/boundary/physical/config.hpp>
 #include <krona/boundary/physical/models.hpp>
 #include <krona/boundary/scalar/config.hpp>
@@ -68,6 +69,38 @@ type = "ZERO_GRADIENT"
     rejected([&] { (void)sc::decode_config(input, "unused"); }, "boundary[0].scalar.unused.type");
 }
 
+/// @brief A dependent decoder uses the source patch list and ignores unrelated unlabelled data.
+void dependent(mpi::CommView) {
+    const boundary::Configuration input{configuration::Document::parse(R"(
+[[boundary]]
+patch_id = 1
+name = "right"
+[boundary.physical]
+type = "SYMMETRY"
+[[boundary]]
+patch_id = 0
+name = "left"
+[boundary.physical]
+type = "ADIABATIC_WALL"
+[unlabelled.scalar.dye]
+type = "ZERO_GRADIENT"
+)")};
+    auto flow = ph::decode_config(input);
+    const auto walls = [&] {
+        return boundary::decode_conditions<bool>(input, flow, [](configuration::Section, const auto& condition) {
+            return std::holds_alternative<ph::AdiabaticWall<ph::InputParameter>>(condition);
+        });
+    };
+    const auto result = walls();
+    check(!result.unlabelled && result.patches.size() == 2, "match only active source conditions");
+    check(!result.patches.at(0).condition && result.patches.at(1).condition, "source in file order");
+    check(result.patches.at(1).patch_id == 0 && result.patches.at(1).name == "left", "preserve identity");
+    std::swap(flow.patches[0], flow.patches[1]);
+    rejected([&] { (void)walls(); }, "boundary[0]");
+    flow.patches.pop_back();
+    rejected([&] { (void)walls(); }, "");
+}
+
 /// @brief Checks exact type and key spellings and the path of a nested error.
 void invalid_input(mpi::CommView) {
     rejected([] { (void)ph::parse_config("[unlabelled.physical]\ntype='INLET_TOTAL_TP'"); },
@@ -100,6 +133,7 @@ direction = [1, 0, 0]
 /// @return Test runner status.
 int main(int argc, char** argv) {
     using krona::test::host::Case;
-    const std::array cases{Case{"shared_input", shared_input}, Case{"invalid_conditions", invalid_input}};
+    const std::array cases{Case{"shared_input", shared_input}, Case{"dependent", dependent},
+                           Case{"invalid_conditions", invalid_input}};
     return krona::test::host::run(argc, argv, "boundary.configuration", cases);
 }

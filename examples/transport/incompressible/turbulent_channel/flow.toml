@@ -1,0 +1,122 @@
+[flow.physics]
+density = 1.0
+body_force = [0.0, 0.0, 0.0]
+
+[flow.initial]
+pressure = 0.0
+velocity = [1.0, 0.0, 0.0]
+nu_tilde = 0.0005              # Initial value in m²/s. Set incoming values in bc.toml.
+
+[flow.numerics.convection]
+enabled = true
+quadrature = "centroid"
+
+[flow.numerics.reconstruction]
+method = "first_order"
+cell_limiter = "none"
+
+[flow.numerics.gradient]
+method = "least_squares_face"
+interpolation = "arithmetic"
+pivot_tolerance = 1e-12
+
+[flow.numerics.diffusion]
+nonorthogonal_correction = false
+nonorthogonal_correctors = 0
+require_orthogonal = true
+orthogonality_tolerance = 1e-6
+
+[flow.transport]
+dynamic_viscosity = 0.0001
+bulk_viscosity = 0.0
+transpose_viscous = true
+
+[flow.turbulence]
+model = "sa_neg"
+wall_distance = "geometric"
+relaxation = 0.7
+relative_tolerance = 1e-6
+absolute_tolerance = 1e-12
+field_tag = 111
+gradient_tag = 112
+
+[flow.turbulence.reconstruction]
+method = "first_order"
+cell_limiter = "none"
+
+[flow.linear_solver.nu_tilde]
+method = "FGMRES"
+preconditioner = "RELAXATION"
+relative_tolerance = 1e-6
+absolute_tolerance = 0.0
+maximum_iterations = 500
+restart_length = 50
+verify_residual = false
+side = "automatic"
+
+[flow.linear_solver.nu_tilde.trilinos]
+relaxation_type = "Jacobi"
+relaxation_sweeps = 1
+relaxation_damping = 1.0
+preconditioner_update_every = 1
+
+[flow.time]
+scheme = "steady"
+transient_rhie_chow_lag = true
+
+[flow.simple]
+velocity_relaxation = 0.7
+pressure_relaxation = 0.3
+maximum_iterations = 250
+momentum_tolerance = 1e-8
+continuity_tolerance = 1e-8
+absolute_tolerance = 1e-10
+extrapolate_inlet_pressure = true
+
+[flow.linear_solver.momentum]
+method = "FGMRES"
+preconditioner = "RELAXATION"
+relative_tolerance = 1e-5
+absolute_tolerance = 0.0
+maximum_iterations = 500
+restart_length = 50
+verify_residual = false
+side = "automatic"
+
+[flow.linear_solver.momentum.trilinos]
+relaxation_type = "Jacobi"
+relaxation_sweeps = 1
+relaxation_damping = 1.0
+preconditioner_update_every = 1
+
+[flow.linear_solver.pressure]
+method = "CG"
+preconditioner = "RELAXATION"
+relative_tolerance = 1e-5
+absolute_tolerance = 0.0
+maximum_iterations = 500
+restart_length = 50
+verify_residual = false
+side = "automatic"
+
+[flow.linear_solver.pressure.trilinos]
+preconditioner_update_every = 1
+
+[flow.compatibility]
+absolute_tolerance = 0.0
+fail_on_incompatible = true
+
+[flow.mpi]
+velocity_tag = 91
+pressure_tag = 92
+pressure_correction_tag = 93
+diffusivity_tag = 94
+pressure_gradient_tag = 95
+pressure_correction_gradient_tag = 96
+velocity_derivative_tag = 97
+pressure_pin_tag = 98
+
+[flow.output]
+gradients = true
+directory = "out/steady"
+every = 0

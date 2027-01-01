@@ -238,6 +238,7 @@ Use the same MPI size as the mesh partition. The application reads physical patc
 ### Turbulent runs
 
 Use `[flow.turbulence]` for the [SA-neg equation](solver-turbulence.md#run-from-toml).
+Set incoming `nu_tilde` separately on each patch in [bc.toml](../transport/turbulence/boundary.md#read-sa-data-from-bctoml).
 The application computes wall distances once from the physical no-slip patches.
 With `-vv`, each SIMPLE iteration also reports the SA residual and linear iteration count.
 A restart reads the signed working variable from the flow snapshot.

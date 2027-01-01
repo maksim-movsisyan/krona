@@ -8,17 +8,13 @@ namespace krona::apps::incompressible_solver {
 
 void WallPatches::prepare(const mesh::host::MeshPart& host, mesh::host::MeshAuxConnectivity& connectivity,
                           mesh::host::MeshAuxGeometry& geometry, const boundary::physical::Configuration& bc,
-                          const transport::incompressible::TurbulenceConfiguration& options, mpi::CommView comm) {
+                          mesh::host::WallDistanceMethod method, mpi::CommView comm) {
     namespace ph = boundary::physical;
     // Use the replicated catalog even on ranks with no local wall faces.
-    const auto classify = [&](const auto& condition) {
-        using Type = std::remove_cvref_t<decltype(condition)>;
-        if constexpr (std::is_same_v<Type, ph::VelocityInlet<ph::InputParameter>>)
-            mpi::require(options.inlet.has_value(), "SA-neg: provide flow.turbulence.inlet for a velocity inlet");
-        return ph::is_no_slip_wall<Type, ph::InputParameter>;
-    };
-    const auto is_wall = [&](const ph::ConfigCondition& condition) {
-        return std::visit(classify, condition);
+    const auto is_wall = [](const ph::ConfigCondition& condition) {
+        return std::visit([](const auto& data) {
+            return ph::is_no_slip_wall<std::remove_cvref_t<decltype(data)>, ph::InputParameter>;
+        }, condition);
     };
     labelled.assign(host.patches.size(), 0);
     for (const auto& patch : bc.patches) {
@@ -29,7 +25,7 @@ void WallPatches::prepare(const mesh::host::MeshPart& host, mesh::host::MeshAuxC
     }
     unlabelled = bc.unlabelled && is_wall(*bc.unlabelled);
     const auto stats = geometry.add_wall_distance(host, connectivity, comm, labelled,
-        {.method = options.wall_distance, .include_unlabelled = unlabelled});
+        {.method = method, .include_unlabelled = unlabelled});
     mpi::require(stats.converged, "SA-neg: wall distance did not converge");
     mpi::require(!stats.unreachable_owned, "SA-neg: every cell needs a reachable no-slip wall");
 }
