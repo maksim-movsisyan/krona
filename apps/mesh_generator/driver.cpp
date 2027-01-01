@@ -1,7 +1,6 @@
 #include "driver.hpp"
 #include "cli.hpp"
 
-#include <krona/toml_config/file.hpp>
 #include <krona/mesh/generation/config.hpp>
 #include <krona/mesh/generation/topology.hpp>
 #include <krona/mesh/generation/writer.hpp>
@@ -21,8 +20,8 @@ namespace {
 void broadcast_options(Options &options, krona::mpi::CommView comm) {
     int verbosity = static_cast<int>(options.verbosity);
     krona::mpi::broadcast(comm, verbosity);
-    krona::toml_config::broadcast(options.input, comm);
-    krona::toml_config::broadcast(options.output, comm);
+    krona::mpi::broadcast(comm, options.input);
+    krona::mpi::broadcast(comm, options.output);
     options.verbosity = static_cast<Verbosity>(verbosity);
 }
 

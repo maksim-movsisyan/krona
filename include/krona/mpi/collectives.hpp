@@ -9,12 +9,14 @@
 #include <complex>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <limits>
 #include <optional>
 #include <source_location>
 #include <span>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -264,6 +266,14 @@ void broadcast(
     // Reuse the buffer wrapper without allocating memory.
     broadcast(comm, std::span<T>{&value, 1}, root, where);
 }
+
+/// @brief Broadcasts a string, including embedded nulls. Receivers resize their strings first.
+/// @param comm Live intracommunicator.
+/// @param text Bytes to send on the root and the destination on every other rank.
+/// @param root Sending rank.
+/// @param where Source location reported on failure.
+void broadcast(CommView comm, std::string& text, std::int32_t root = 0,
+               std::source_location where = std::source_location::current()) noexcept;
 
 /// @brief Reduces equal-sized separate buffers across `comm` and stores the result on every rank.
 /// @details `send` and `recv` must have the same size and must not overlap; use `allreduce_in_place()`

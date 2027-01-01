@@ -9,6 +9,8 @@ endforeach()
 configure_file(input.toml input.toml COPYONLY)
 add_executable(krona_test_configuration_mpi test_file.cpp)
 target_link_libraries(krona_test_configuration_mpi PRIVATE krona_test_harness_host krona::build_config krona::configuration_mpi)
+krona_add_test(NAME configuration.strings TARGET krona_test_configuration_mpi
+    CASE strings RANKS 2 LABELS "configuration;mpi")
 krona_add_test(NAME configuration.broadcast TARGET krona_test_configuration_mpi
     CASE broadcast RANKS 2 LABELS "configuration;mpi")
 krona_add_expect_failure_test(NAME configuration.missing_file TARGET krona_test_configuration_mpi

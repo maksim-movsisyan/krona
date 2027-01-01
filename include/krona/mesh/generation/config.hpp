@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include <krona/configuration/document.hpp>
 #include <krona/mesh/generation/vec3.hpp>
 #include <krona/mpi/communicator.hpp>
 #include <krona/mpi/error.hpp>
@@ -30,7 +31,7 @@ enum class GradingType : std::uint8_t {
 
 /// @brief Returns the TOML spelling of a grading type, or `"unknown"`.
 /// @param type Grading enum value.
-/// @return Lowercase TOML name matching `parse_grading_type()`, or `"unknown"`.
+/// @return Lowercase TOML name, or `"unknown"`.
 [[nodiscard]] inline std::string_view to_string(GradingType type) noexcept {
     switch (type) {
     case GradingType::UNIFORM: return "uniform";
@@ -47,24 +48,6 @@ enum class GradingType : std::uint8_t {
     return "unknown";
 }
 
-/// @brief Parses a TOML grading name; unknown spellings terminate the MPI job.
-/// @param str Case-sensitive grading name.
-/// @return Matching `GradingType` enumerator.
-[[nodiscard]] inline GradingType parse_grading_type(std::string_view str) noexcept {
-    if (str == "uniform") return GradingType::UNIFORM;
-    if (str == "geometric") return GradingType::GEOMETRIC;
-    if (str == "tanh_start") return GradingType::TANH_START;
-    if (str == "tanh_end") return GradingType::TANH_END;
-    if (str == "tanh_both") return GradingType::TANH_BOTH;
-    if (str == "tanh_shifted_start") return GradingType::TANH_SHIFTED_START;
-    if (str == "tanh_shifted_end") return GradingType::TANH_SHIFTED_END;
-    if (str == "sinh_start") return GradingType::SINH_START;
-    if (str == "sinh_end") return GradingType::SINH_END;
-    if (str == "cosine") return GradingType::COSINE;
-    mpi::fatal("Unknown grading type (expected uniform, geometric, tanh_start, tanh_end, tanh_both, "
-               "tanh_shifted_start, tanh_shifted_end, sinh_start, sinh_end or cosine)");
-}
-
 /// @brief Selects the parametric curve geometry used along one macro edge.
 enum class CurveType : std::uint8_t {
     LINE = 0,     ///< Straight segment connecting the two macro vertices.
@@ -75,7 +58,7 @@ enum class CurveType : std::uint8_t {
 
 /// @brief Returns the TOML spelling of a curve type, or `"unknown"`.
 /// @param type Curve enum value.
-/// @return Lowercase TOML name matching `parse_curve_type()`, or `"unknown"`.
+/// @return Lowercase TOML name, or `"unknown"`.
 [[nodiscard]] inline std::string_view to_string(CurveType type) noexcept {
     switch (type) {
     case CurveType::LINE: return "line";
@@ -84,17 +67,6 @@ enum class CurveType : std::uint8_t {
     case CurveType::SPLINE: return "spline";
     }
     return "unknown";
-}
-
-/// @brief Parses a TOML edge curve type name; unknown spellings terminate the MPI job.
-/// @param str Case-sensitive curve type name.
-/// @return Matching `CurveType` enumerator.
-[[nodiscard]] inline CurveType parse_curve_type(std::string_view str) noexcept {
-    if (str == "line") return CurveType::LINE;
-    if (str == "arc") return CurveType::ARC;
-    if (str == "polyline") return CurveType::POLYLINE;
-    if (str == "spline") return CurveType::SPLINE;
-    mpi::fatal("Unknown edge curve type (expected line, arc, polyline or spline)");
 }
 
 /// @brief Selects the surface representation used for a macro face interior.
@@ -108,7 +80,7 @@ enum class SurfaceType : std::uint8_t {
 
 /// @brief Returns the TOML spelling of a surface type, or `"unknown"`.
 /// @param type Surface enum value.
-/// @return Lowercase TOML name matching `parse_surface_type()`, or `"unknown"`.
+/// @return Lowercase TOML name, or `"unknown"`.
 [[nodiscard]] inline std::string_view to_string(SurfaceType type) noexcept {
     switch (type) {
     case SurfaceType::COONS: return "coons";
@@ -118,18 +90,6 @@ enum class SurfaceType : std::uint8_t {
     case SurfaceType::REVOLVED: return "revolved";
     }
     return "unknown";
-}
-
-/// @brief Parses a TOML face surface type name; unknown spellings terminate the MPI job.
-/// @param str Case-sensitive surface type name.
-/// @return Matching `SurfaceType` enumerator.
-[[nodiscard]] inline SurfaceType parse_surface_type(std::string_view str) noexcept {
-    if (str == "coons") return SurfaceType::COONS;
-    if (str == "sphere") return SurfaceType::SPHERE;
-    if (str == "cylinder") return SurfaceType::CYLINDER;
-    if (str == "cone") return SurfaceType::CONE;
-    if (str == "revolved") return SurfaceType::REVOLVED;
-    mpi::fatal("Unknown face surface type (expected coons, sphere, cylinder, cone or revolved)");
 }
 
 /// @brief Attaches a curved geometry definition to a directed macro edge `(vertices[0] -> vertices[1])`.
@@ -189,6 +149,12 @@ struct GeneratorConfig {
     std::vector<FaceSurface> faces;      ///< Optional non-Coons macro-face surface definitions.
     std::vector<BoundaryPatch> boundaries; ///< Explicit boundary patches; unlisted outer faces are auto-grouped.
 };
+
+/// @brief Builds a mesh description from an existing document.
+/// @param document Mesh input for blocks, a sweep or primitives.
+/// @return Validated three-dimensional mesh description.
+/// @details Input errors throw configuration::Error. Geometry validation uses mpi::fatal().
+[[nodiscard]] GeneratorConfig decode_config(const configuration::Document& document);
 
 /// @brief Reads a TOML configuration on rank 0, broadcasts its text, and decodes it on every rank.
 /// @param path Input TOML file path (opened only on rank 0).

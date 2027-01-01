@@ -33,6 +33,19 @@ value = "dye.csv"
 
 Use `[unlabelled]` for faces without a patch label. Omit its ID and name. If the mesh has no labels, this group can stand alone. For a mesh without boundary faces, use `boundary = []`.
 
+## Generate a template
+
+```sh
+mpirun -np 2 krona_mesh_partitioner mesh.cgns mesh.h5 --bc=bc.toml
+```
+
+Keep the patch ID and name under `[[boundary]]`. Review each suggested `[boundary.physical]` type and fill in its required values. If the source label is unknown, choose the condition yourself. The commented wall is only an example.
+
+- Put pressure outlet backflow settings in `[boundary.physical.backflow]`.
+- For SA, set `nu_tilde` in `[boundary.turbulence]` on inlets and far fields. At a pressure outlet this value applies only to incoming fluid and requires an enabled backflow condition.
+- Give each scalar its own `[boundary.scalar.<field>]` table on every patch.
+- For faces without a label, use the same tables under `unlabelled`, for example `[unlabelled.physical]`.
+
 ## Use the built-in decoders
 
 Link `krona::boundary_physical` for flow and `krona::boundary_scalar` for scalars.

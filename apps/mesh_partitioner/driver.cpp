@@ -1,7 +1,6 @@
 #include "driver.hpp"
 #include "cli.hpp"
 
-#include <krona/toml_config/file.hpp>
 #include <krona/io/boundary_config/writer.hpp>
 #include <krona/io/boundary_config/profile_template_writer.hpp>
 #include <krona/io/cgns/reader.hpp>
@@ -40,11 +39,11 @@ double seconds_since(Clock::time_point started) noexcept {
 void broadcast_options(Options& options, mpi::CommView comm) {
     std::array<int, 2> settings{static_cast<int>(options.reorder), static_cast<int>(options.verbosity)};
     mpi::broadcast(comm, std::span{settings});
-    toml_config::broadcast(options.input, comm);
-    toml_config::broadcast(options.output, comm);
-    toml_config::broadcast(options.boundary_output, comm);
-    toml_config::broadcast(options.vtu_directory, comm);
-    toml_config::broadcast(options.patches_template_directory, comm);
+    mpi::broadcast(comm, options.input);
+    mpi::broadcast(comm, options.output);
+    mpi::broadcast(comm, options.boundary_output);
+    mpi::broadcast(comm, options.vtu_directory);
+    mpi::broadcast(comm, options.patches_template_directory);
     options.reorder = static_cast<mesh::host::ReorderMethod>(settings[0]);
     options.verbosity = static_cast<Verbosity>(settings[1]);
 }

@@ -2,17 +2,17 @@
 #include <krona/mpi/context.hpp>
 #include <krona/mpi/error.hpp>
 
-#include <cstdio>
 #include <fstream>
 #include <locale>
 #include <ostream>
-#include <string>
 #include <string_view>
 
 namespace krona::io::boundary_config {
 namespace {
 
-/// @brief Suggests a supported physical type; an empty result requires an explicit user choice.
+/// @brief Suggests a physical type for a CGNS label.
+/// @param source Imported CGNS boundary type.
+/// @return Empty string when the label does not identify a condition.
 [[nodiscard]] std::string_view suggested_type(std::string_view source) noexcept {
     if (source == "BCInflowSupersonic") return "SUPERSONIC_INLET";
     if (source == "BCOutflowSupersonic") return "SUPERSONIC_OUTLET";
@@ -26,6 +26,8 @@ namespace {
 }
 
 /// @brief Writes a TOML basic string, escaping quotes, backslashes and ASCII controls.
+/// @param out Template stream.
+/// @param value Patch metadata.
 void quoted(std::ostream& out, std::string_view value) {
     constexpr char hex[] = "0123456789abcdef";
     out.put('"');
@@ -40,6 +42,8 @@ void quoted(std::ostream& out, std::string_view value) {
 }
 
 /// @brief Emits only the commented parameter examples relevant to the suggested BC type.
+/// @param out Template stream.
+/// @param type Suggested physical condition.
 void parameter_examples(std::ostream& out, std::string_view type) {
     if (type == "TOTAL_CONDITIONS_INLET")
         out << "# total_pressure = 101325.0    # Total pressure [Pa]\n"
@@ -59,7 +63,11 @@ void parameter_examples(std::ostream& out, std::string_view type) {
                "# Alternatively, replace velocity with mach and direction.\n";
     else if (type == "PRESSURE_OUTLET")
         out << "# pressure = 101325.0           # Static back pressure [Pa]\n"
-               "# Reverse flow is rejected unless an explicit backflow table is supplied.\n";
+               "# To allow backflow, set its direction into the domain.\n"
+               "# [boundary.physical.backflow]\n"
+               "# type = \"DIRECTION_TEMPERATURE\"\n"
+               "# direction = [-1.0, 0.0, 0.0]\n"
+               "# temperature = 300.0\n";
     else if (type == "ISOTHERMAL_WALL")
         out << "# temperature = 300.0           # Wall temperature [K]\n"
                "# velocity = [0.0, 0.0, 0.0]    # Optional wall velocity; default is zero.\n";
@@ -68,9 +76,35 @@ void parameter_examples(std::ostream& out, std::string_view type) {
     else out << "# No additional parameters in this template type.\n";
 }
 
+/// @brief Writes the model tables for one labelled patch.
+/// @param out Template stream.
+/// @param type Physical condition suggested by the mesh.
+void write_models(std::ostream& out, std::string_view type) {
+    if (type.empty()) {
+        out << "# Choose a physical condition for this patch.\n"
+               "# [boundary.physical]\n"
+               "# type = \"ADIABATIC_WALL\"\n";
+    } else {
+        out << "[boundary.physical]\ntype = ";
+        quoted(out, type);
+        out << "\n";
+        parameter_examples(out, type);
+    }
+    if (type == "TOTAL_CONDITIONS_INLET" || type == "SUPERSONIC_INLET" || type == "FAR_FIELD" ||
+        type == "PRESSURE_OUTLET") {
+        if (type == "PRESSURE_OUTLET")
+            out << "# For SA, set nu_tilde here only if backflow is enabled.\n";
+        else
+            out << "# For SA, set the incoming nu_tilde in m^2/s.\n";
+        out << "# [boundary.turbulence]\n"
+               "# nu_tilde = 0.0005\n";
+    }
+    out << "# [boundary.scalar.tracer]\n"
+           "# type = \"ZERO_GRADIENT\"\n\n";
+}
+
 } // namespace
 
-/// @brief Exports replicated patch metadata locally, checking both open and final close errors.
 void generate_bc_template_config(const mesh::host::MeshPart& mesh, const std::filesystem::path& output,
                                  std::span<const std::uint64_t> global_patch_faces) {
     if (output.empty() || mesh.rank != 0) return;
@@ -78,65 +112,44 @@ void generate_bc_template_config(const mesh::host::MeshPart& mesh, const std::fi
     mpi::require(global_patch_faces.size() == mesh.patches.size(), "BC template patch-count extent mismatch");
     mpi::require(mesh.n_labeled_bfaces_g <= mesh.n_bfaces_g, "BC template labelled boundary count exceeds total");
     const auto unlabelled_faces = mesh.n_bfaces_g - mesh.n_labeled_bfaces_g;
-    std::string filename;
-    mpi::guarded([&](){
-        filename = output.string();
+    mpi::guarded([&] {
         std::ofstream out;
         out.exceptions(std::ios::failbit | std::ios::badbit);
         out.imbue(std::locale::classic());
         // Only the small optional configuration is written by rank 0; mesh data stays distributed.
         out.open(output, std::ios::out | std::ios::trunc);
-        out << "# KRONA boundary-condition template\n"
-               "# Edit before use: review types and uncomment/edit required parameters.\n"
-               "# Import labels are hints, not complete physical boundary conditions.\n"
-               "# Supported physical types: SYMMETRY, SLIP_WALL, ADIABATIC_WALL, ISOTHERMAL_WALL,\n"
-               "# HEAT_FLUX_WALL, PRESSURE_OUTLET, TOTAL_CONDITIONS_INLET, VELOCITY_INLET,\n"
-               "# SUPERSONIC_INLET, SUPERSONIC_OUTLET, FAR_FIELD.\n"
-               "# Total/supersonic inlets require a compressible model; use VELOCITY_INLET\n"
-               "# for incompressible inflow. Isothermal and heat-flux walls require temperature.\n"
-               "# FAR_FIELD requires a compressible characteristic model.\n"
+        out << "# KRONA boundary conditions\n"
+               "# Check the suggested physical types and fill in the required values.\n"
+               "# For incompressible inflow use VELOCITY_INLET with velocity = [u, v, w].\n"
+               "# For SA inlets and far fields, put nu_tilde under [boundary.turbulence].\n"
+               "# A prescribed value can also be a CSV path, for example nu_tilde = \"inlet.csv\".\n"
+               "# For each transported scalar, replace tracer with its name on every patch.\n"
+               "# Use FIXED_VALUE (value), NORMAL_GRADIENT (gradient), FIXED_FLUX (flux)\n"
+               "# or ZERO_GRADIENT. Positive flux points out of the domain.\n"
             << "# Patches: " << mesh.patches.size() << "\n"
             << "# Global boundary faces: " << mesh.n_bfaces_g << "\n"
             << "# Labelled faces: " << mesh.n_labeled_bfaces_g << "\n"
-            << "# Unlabelled faces: " << unlabelled_faces
-            << " (not represented by patch entries)\n\n";
-        out << "# Additional scalars: add [boundary_condition.scalar.<field>] in EVERY patch entry.\n"
-               "# Scalar types: FIXED_VALUE (value), NORMAL_GRADIENT (gradient),\n"
-               "# FIXED_FLUX (flux), ZERO_GRADIENT (no parameter). Flux is positive outward.\n"
-               "# For unlabelled faces, use [unlabelled.scalar.<field>]; physical conditions\n"
-               "# use [unlabelled]. No condition is assigned automatically.\n"
-               "# Do not add scalar.temperature when reading physical conditions: temperature\n"
-               "# belongs to the physical model. Scalar-only runs may use scalar.temperature.\n"
-               "# Keep physical parameters BEFORE nested scalar/backflow tables.\n\n";
-        if (mesh.patches.empty()) out << "boundary_condition = []\n\n";
+            << "# Unlabelled faces: " << unlabelled_faces << "\n\n";
+
+        if (mesh.patches.empty()) out << "boundary = []\n\n";
         for (std::size_t p = 0; p < mesh.patches.size(); ++p) {
             const auto& patch = mesh.patches[p];
-            const auto type = suggested_type(patch.source_type);
-            out << "[[boundary_condition]]\npatch_id = " << p << "\nname = ";
-            quoted(out, patch.name); out << "\nfamily = "; quoted(out, patch.family);
-            out << "\nsource_type = "; quoted(out, patch.source_type);
-            out << "\nglobal_face_count = " << global_patch_faces[p] << "\n";
-            if (type.empty()) {
-                out << "# TODO: set type to a supported physical condition and add its parameters,\n"
-                       "# or assign a custom condition through the C++ manager.\n"
-                       "# No physical type has been selected for this patch.\n";
-            } else {
-                out << "type = "; quoted(out, type); out << "\n";
-                parameter_examples(out, type);
-            }
-            out << "# Optional additional scalar (repeat for each scalar; rename tracer as needed):\n"
-                   "# [boundary_condition.scalar.tracer]\n"
-                   "# type = \"ZERO_GRADIENT\"\n\n";
+            out << "[[boundary]]\npatch_id = " << p << "\nname = ";
+            quoted(out, patch.name);
+            out << "\nfamily = ";
+            quoted(out, patch.family);
+            out << "\nsource_type = ";
+            quoted(out, patch.source_type);
+            out << "\nglobal_face_count = " << global_patch_faces[p] << "\n\n";
+            write_models(out, suggested_type(patch.source_type));
         }
         if (unlabelled_faces != 0) {
-            out << "[unlabelled]\nglobal_face_count = " << unlabelled_faces << "\n"
-                   "# TODO: choose a physical condition for these external faces.\n"
-                   "# Example only: a stationary adiabatic wall; review before uncommenting.\n"
+            out << "[unlabelled]\nglobal_face_count = " << unlabelled_faces << "\n\n"
+                   "# Choose a condition for the faces without a label.\n"
+                   "# [unlabelled.physical]\n"
                    "# type = \"ADIABATIC_WALL\"\n"
-                   "# velocity = [0.0, 0.0, 0.0]\n"
-                   "# Each additional scalar also needs an explicit condition here.\n"
                    "# [unlabelled.scalar.tracer]\n"
-                   "# type = \"ZERO_GRADIENT\"\n\n";
+                   "# type = \"ZERO_GRADIENT\"\n";
         }
         // close() also exposes buffered-write failures, such as a full filesystem.
         out.close();

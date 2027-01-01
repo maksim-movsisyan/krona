@@ -1,11 +1,25 @@
 #include <krona/config.hpp>
 #include <harness/host_runner.hpp>
 #include <krona/configuration/file.hpp>
+#include <krona/mpi/collectives.hpp>
 
 #include <array>
 
 namespace {
 using namespace krona;
+
+/// @brief Sends arbitrary bytes and checks that an empty message clears the receiver.
+/// @param comm Two-rank test communicator.
+void strings(mpi::CommView comm) {
+    std::string payload(16384, 'a');
+    payload[42] = '\0';
+    auto text = comm.rank() == 1 ? payload : std::string{"old"};
+    mpi::broadcast(comm, text, 1);
+    test::host::check(text == payload, "string bytes");
+    if (comm.rank() == 0) text.clear();
+    mpi::broadcast(comm, text);
+    test::host::check(text.empty(), "empty string");
+}
 
 /// @brief Verifies decoding on both ranks when the sender is rank one.
 /// @param comm Two-rank test communicator.
@@ -30,6 +44,7 @@ void missing_file(mpi::CommView comm) {
 /// @return Test runner status.
 int main(int argc, char** argv) {
     using krona::test::host::Case;
-    const std::array cases{Case{"broadcast", broadcast}, Case{"missing_file", missing_file}};
+    const std::array cases{Case{"broadcast", broadcast}, Case{"strings", strings},
+                           Case{"missing_file", missing_file}};
     return krona::test::host::run(argc, argv, "configuration", cases);
 }

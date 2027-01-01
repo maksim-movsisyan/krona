@@ -22,3 +22,12 @@ foreach(case IN ITEMS shared_input dependent invalid_conditions)
     krona_add_test(NAME "boundary.configuration.${case}" TARGET krona_test_boundary_decoders
         CASE "${case}" LABELS "boundary;configuration" SERIAL)
 endforeach()
+
+add_executable(krona_test_boundary_template test_template.cpp)
+target_link_libraries(krona_test_boundary_template PRIVATE
+    krona_test_harness_host krona::boundary_config_io krona::boundary_physical
+    krona::boundary_scalar krona::transport_turbulence_config krona::warnings)
+foreach(case IN ITEMS models no_labels)
+    krona_add_test(NAME "boundary.configuration.template.${case}" TARGET krona_test_boundary_template
+        CASE "${case}" LABELS "boundary;configuration" SERIAL)
+endforeach()
