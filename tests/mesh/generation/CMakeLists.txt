@@ -36,7 +36,7 @@ function(krona_generator_test target case ranks)
     set_tests_properties("${name}" PROPERTIES WORKING_DIRECTORY "${workdir}")
 endfunction()
 
-foreach(case IN ITEMS topology grading curves primitives sweep curved_toml config write write_curved)
+foreach(case IN ITEMS topology grading curves primitives sweep curved_toml config document write write_curved)
     krona_generator_test(krona_test_mesh_generator "${case}" 1)
 endforeach()
 foreach(case IN ITEMS topology curved_toml config write write_curved)

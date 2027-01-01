@@ -1,7 +1,6 @@
 #include <krona/configuration/document.hpp>
 #include "detail/node.hpp"
-
-#include <fstream>
+#include "detail/read_text.hpp"
 
 namespace krona::configuration {
     
@@ -36,15 +35,7 @@ Document Document::parse(std::string_view text, std::string_view source) {
 }
 
 Document Document::read(const std::filesystem::path& file) {
-    std::ifstream input(file, std::ios::binary);
-    if (!input) throw Error(file.string(), 0, 0, {}, "cannot open file");
-
-    std::string text;
-    char buffer[8192];
-    while (input.read(buffer, sizeof(buffer)) || input.gcount() != 0)
-        text.append(buffer, static_cast<std::size_t>(input.gcount()));
-    if (input.bad() || !input.eof()) throw Error(file.string(), 0, 0, {}, "cannot read file");
-    return parse(text, file.string());
+    return parse(detail::read_text(file), file.string());
 }
 
 Section Document::root() const {

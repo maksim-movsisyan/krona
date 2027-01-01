@@ -773,6 +773,28 @@ void replace(std::string &text, std::string_view from, std::string_view to) {
     text.replace(at, from.size(), to);
 }
 
+/// @brief Checks local decoding and the exact path of a malformed nested setting.
+void test_document(mpi::CommView) {
+    using krona::configuration::Document;
+    const auto document = Document::parse(input_text(), "cube.toml");
+    const auto mesh = gen::decode_config(document);
+    check(mesh.blocks.size() == 1 && mesh.vertices.size() == 8, "local mesh input");
+    check(gen::decode_config(document).blocks.front().name == "block_0", "read document twice");
+
+    const auto reject = [](const std::string& text, std::string_view expected) {
+        try {
+            (void)gen::decode_config(Document::parse(text, "bad.toml"));
+            check(false, "accepted invalid mesh setting");
+        } catch (const krona::configuration::Error& error) {
+            check(error.source == "bad.toml" && error.line > 0 && error.path == expected, error.what());
+        }
+    };
+    reject(input_text() + "grading_type=['uniform','typo','uniform']", "blocks[0].grading_type[1]");
+    reject(input_text() + "[[boundaries]]\nfaces=[[0,1,2,-1]]", "boundaries[0].faces[0][3]");
+    reject("[[primitives]]\ntype='sphere'\nradius=1\nunknown=2", "primitives[0].unknown");
+    reject("[mesh]\nscale=1e308\nvertices=[[2,0,0]]", "mesh.vertices[0][0]");
+}
+
 // Each rejection case changes one valid input and must stop in production validation.
 
 /// @brief Requires topology construction to reject the supplied configuration.
@@ -999,6 +1021,7 @@ int main(int argc, char **argv) {
         Case{"sweep", test_sweep},
         Case{"curved_toml", test_curved_toml},
         Case{"config", test_config},
+        Case{"document", test_document},
         Case{"write", test_write},
         Case{"write_curved", test_write_curved},
         Case{"write_empty", test_write_empty},

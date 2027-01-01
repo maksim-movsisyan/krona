@@ -303,6 +303,7 @@ endfunction()
 set(MPI_CXX_SKIP_MPICXX TRUE)
 find_package(MPI 3.1 REQUIRED COMPONENTS C CXX)
 add_library(krona_mpi STATIC
+    src/mpi/broadcast.cpp
     src/mpi/error.cpp
     src/mpi/runtime.cpp
     src/mpi/communicator.cpp
@@ -547,9 +548,9 @@ endif()
 #================================
 #=== CONFIGURATION FILE UTILS ===
 #================================
-krona_interface(toml_config krona::tomlplusplus krona::mpi)
 
 add_library(krona_configuration STATIC
+    src/configuration/read_text.cpp
     src/configuration/document.cpp
     src/configuration/section.cpp
     src/configuration/value.cpp
@@ -571,6 +572,10 @@ target_link_libraries(krona_configuration_mpi PUBLIC krona::configuration krona:
 if(KRONA_ENABLE_CGNS)
     add_library(krona_mesh_generation STATIC
         src/mesh/generation/config.cpp
+        src/mesh/generation/config/blocks.cpp
+        src/mesh/generation/config/geometry.cpp
+        src/mesh/generation/config/primitives.cpp
+        src/mesh/generation/config/sweep.cpp
         src/mesh/generation/curve.cpp
         src/mesh/generation/primitives.cpp
         src/mesh/generation/surface.cpp
@@ -581,8 +586,8 @@ if(KRONA_ENABLE_CGNS)
     add_library(krona::mesh_generation ALIAS krona_mesh_generation)
     krona_public_headers(krona_mesh_generation PUBLIC)
     target_link_libraries(krona_mesh_generation
-        PUBLIC krona::mpi
-        PRIVATE krona::warnings krona::toml_config krona::cgns)
+        PUBLIC krona::mpi krona::configuration
+        PRIVATE krona::warnings krona::configuration_mpi krona::cgns)
 endif()
 
 
@@ -954,7 +959,7 @@ if(KRONA_BUILD_APPLICATIONS)
     #====================================================
     if(NOT KRONA_LINALG_BACKEND STREQUAL "NONE")
         add_library(krona_solver_cli STATIC apps/solver_cli.cpp)
-        target_link_libraries(krona_solver_cli PUBLIC krona::linalg PRIVATE krona::toml_config krona::warnings)
+        target_link_libraries(krona_solver_cli PUBLIC krona::linalg PRIVATE krona::mpi krona::warnings)
         add_subdirectory(apps/scalar_transport)
         add_subdirectory(apps/compressible_solver)
         add_subdirectory(apps/incompressible_solver)
