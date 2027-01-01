@@ -20,7 +20,7 @@ In both boundary modules, `configuration.hpp` defines the patch data and `config
 
 ## Derive temperature from interface data
 
-The example uses patch 0 for a heater and patch 1 for insulation. The source stores interface parameters that other equations may also use. A host mapping selects a scalar condition per patch. Its temperature provider runs on the device at the requested physical time.
+Here is example of using ProjectedView to map physical surface states (Heater on patch 0, Insulated on patch 1) into scalar boundary conditions for temperature: a time-dependent Dirichlet condition (fixed_value, evaluated on the device) and a zero-flux Neumann condition (NormalGradient{0}).
 
 ```cpp
 #include <krona/boundary/patch_manager.hpp>
@@ -67,13 +67,10 @@ void fill_temperature(const Layout& layout, Field temperature, Real time) {
 
 Supply a writable rank-one view covering `layout.required_field_size()`. The caller prepares cell values and any required ghosts. Only the boundary slots are filled. For repeated calls, keep the manager and the view across steps. A time change alone requires no rebinding.
 
-In SIMPLE, `pressure_boundary_view(manager)` maps a pressure outlet to its prescribed pressure, retaining a spatial or temporal profile. `pressure_correction_boundary_view(manager)` maps the same outlet to zero. The two mappings share the physical bindings. The rules for supported walls and inlets belong to the incompressible operator.
-
 ## Traversal and lifetime
 
-- Supply exactly one `std::monostate` and one alternative per condition type in the manager's variant. The default `PatchPolicy` calls the condition's optional `validate<Exec>(PatchRange)` hook. A derived policy can implement `prepare(C)`   to convert the input into a checked condition of the same type at binding time.
-- Call `set(id, condition)` for every labelled patch on every rank, even if its local range is empty. Use `set_unlabelled(condition)` when the mesh has
-  unlabelled boundary faces. Call `finalize()` after assigning or replacing conditions. All views observe the source's current finalization state.
+- Supply exactly one `std::monostate` and one alternative per condition type in the manager's variant. The default `PatchPolicy` calls the condition's optional `validate<Exec>(PatchRange)` hook. A derived policy can implement `prepare(C)` to convert the input into a checked condition of the same type at binding time.
+- Call `set(id, condition)` for every labelled patch on every rank, even if its local range is empty. Use `set_unlabelled(condition)` when the mesh has unlabelled boundary faces. Call `finalize()` after assigning or replacing conditions. All views observe the source's current finalization state.
 - `for_each_patch(visitor)` invokes `visitor(range, condition)` synchronously on the host. For each nonempty range a projection calls its mapping as `mapping(condition, range, emit)` or `mapping(condition, emit)`. Call `emit(mapped)` exactly once. The view validates mapped providers against the original range. Keep MPI collectives outside these callbacks because ranks can visit different patches.
 - `for_each_face_async(sink, time)` submits one kernel per active patch. The device receives a face context and the concrete condition. The variant, mapping and host visitor stay on the host. Use a provider for data that varies with the face or time. Copy mapped conditions into kernels by value.
 - Keep the source at a fixed address for the lifetime of its views. This also applies when projecting another named view. Finish outstanding work before rebinding or releasing the layout, mesh, fields or any borrowed profile data. A projection only translates conditions on the same mesh. Transfer between different interface meshes requires a separate spatial mapping.
@@ -99,7 +96,7 @@ boundary.apply_gradient_async(values.as_const(), gradients, status);
 status.check();
 ```
 
-A scalar solver that needs both the trace and its gradient can use `boundary::scalar::fill_gradient_async` directly. This also works with a projected temperature view. Its default template argument `WriteValue = true` enables the combined write. The scalar manager delegates with `WriteValue = false` and accepts a read-only scalar view.
+A scalar solver that needs both the trace and its gradient can use `boundary::scalar::fill_gradient_async` directly. This also works with a projected view. Its default template argument `WriteValue = true` enables the combined write. The scalar manager delegates with `WriteValue = false` and accepts a read-only scalar view.
 
 For an owner gradient $g$, outward unit normal $n$ and prescribed normal derivative $b$, `boundary::face_gradient` keeps the tangential part and sets the normal projection to $b$. The scalar kernel `boundary::scalar::fill_gradient_async` evaluates the face value and normal derivative from the same corrected relation. This preserves prescribed fluxes even if rounding hides a small temperature difference.
 

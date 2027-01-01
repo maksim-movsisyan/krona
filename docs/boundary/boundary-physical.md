@@ -87,9 +87,9 @@ Create the layout, assign every patch, finalize, and fill extended primitive fie
 
 ```cpp
 Exec exec{};
-krona::mesh::device::MeshStorage<Exec> mesh(host_mesh,
-    {.data = krona::mesh::device::MeshData::FaceCells |
-             krona::mesh::device::MeshData::Geometry}, exec);
+krona::mesh::device::MeshStorage<Exec> mesh(host_mesh, {.data = krona::mesh::device::MeshData::FaceCells |
+                                                                krona::mesh::device::MeshData::Geometry}, exec);
+
 bc::BoundaryLayout<Exec, Real> layout(host_mesh, mesh.view(), exec);
 Model model{};
 ph::Manager<Model, Exec, Real> boundary(layout, model);
@@ -101,19 +101,17 @@ if (layout.catalog().needs_unlabelled())
 boundary.finalize();
 
 const auto count = layout.required_field_size();
-krona::fields::FieldStorage<Storage, 1, Exec> pressure(
-    "p", count, krona::fields::FieldLocation::CellExtnd, exec);
-krona::fields::FieldStorage<Storage, 3, Exec> velocity(
-    "u", count, krona::fields::FieldLocation::CellExtnd, exec);
-krona::fields::FieldStorage<Storage, 1, Exec> temperature(
-    "T", count, krona::fields::FieldLocation::CellExtnd, exec);
+krona::fields::FieldStorage<Storage, 1, Exec> pressure("p", count, krona::fields::FieldLocation::CellExtnd, exec);
+krona::fields::FieldStorage<Storage, 3, Exec> velocity("u", count, krona::fields::FieldLocation::CellExtnd, exec);
+krona::fields::FieldStorage<Storage, 1, Exec> temperature("T", count, krona::fields::FieldLocation::CellExtnd, exec);
+
 pressure.fill_async(exec, Storage{100000});
 velocity.fill_async(exec, Storage{0});
 temperature.fill_async(exec, Storage{300});
 
 const auto primitive = ph::primitive_views(pressure.view(), velocity.view(), temperature.view());
-const auto heat_law = krona::transport::IsotropicDiffusion{
-    krona::transport::UniformCoefficient<Real>{Real{2}}};
+const auto heat_law = krona::transport::IsotropicDiffusion{krona::transport::UniformCoefficient<Real>{Real{2}}};
+
 ph::Status<Exec> status(exec);
 status.begin_async();
 boundary.apply_async(primitive, status, heat_law);
@@ -144,7 +142,6 @@ Let `n` be the outward unit normal, `h = (x_f - x_P) · n > 0`, and `delta` be a
 | `FarField<Real>{pressure, temperature, velocity, mach, direction}` | Compressible external boundary with ambient static state. Supply Cartesian `velocity` or positive `mach` with nonzero `direction` (direction may be tangent to the face). |
 
 Key rules:
-- Wall `velocity` is a physical velocity, not a unit direction.
 - Constant `direction` vectors are normalized when passed to `Manager::set*()`; profiled directions are normalized after sampling. If you call `evaluate_face()` or `evaluate_exterior()` directly with a numeric condition, normalize directions yourself.
 - On no-slip walls, face pressure extrapolates with its correction, and wall thermal settings affect only the physical face value (the inviscid exterior keeps interior `p` and `T`).
 - A custom heat-flux law provides device-callable `normal_gradient(context, flux)` and handles its own coefficient checks.
@@ -219,8 +216,7 @@ Per-face array example (replace `wall` above):
 
 ```cpp
 const auto range = layout.catalog().patches()[0].range;
-Kokkos::View<Real*, Space> patch_temperature(
-    "wall_temperature", static_cast<std::size_t>(range.end - range.begin));
+Kokkos::View<Real*, Space> patch_temperature("wall_temperature", static_cast<std::size_t>(range.end - range.begin));
 Kokkos::deep_copy(exec, patch_temperature, Real{350});
 const auto wall = ph::isothermal_wall<Real>(bc::profile::patch_values(range, patch_temperature));
 ```
@@ -234,10 +230,8 @@ Rules for `patch_values`:
 Profiled reservoir backflow example:
 
 ```cpp
-const auto reservoir = ph::total_conditions_inlet<Real>(
-    Real{130000}, Real{330}, ph::Vector<Real>{-1, 0, 0});
-const auto outlet = ph::pressure_outlet<Real>(
-    Real{90000}, ph::total_backflow<Real>(reservoir));
+const auto reservoir = ph::total_conditions_inlet<Real>(Real{130000}, Real{330}, ph::Vector<Real>{-1, 0, 0});
+const auto outlet = ph::pressure_outlet<Real>(Real{90000}, ph::total_backflow<Real>(reservoir));
 ```
 
 Additional helpers:
@@ -252,8 +246,7 @@ Additional helpers:
 
 ```cpp
 const auto temperature_increment = grad::GradientCorrection{grad::cell_gradients(gx, gy, gz)};
-const ph::Corrections correction{
-    grad::NoCorrection{}, ph::ZeroVelocityIncrement{}, temperature_increment};
+const ph::Corrections correction{grad::NoCorrection{}, ph::ZeroVelocityIncrement{}, temperature_increment};
 status.begin_async();
 boundary.apply_async(primitive, status, heat_law, correction);
 status.check();

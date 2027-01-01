@@ -544,9 +544,9 @@ endif()
 #==================================================================
 #==================================================================
 
-#================================
-#=== CONFIGURATION FILE UTILS ===
-#================================
+    #================================
+    #=== CONFIGURATION FILE UTILS ===
+    #================================
 krona_interface(toml_config krona::tomlplusplus krona::mpi)
 
 add_library(krona_configuration STATIC
@@ -791,6 +791,9 @@ target_link_libraries(krona_boundary_configuration
 krona_interface(boundary_scalar_ops krona::boundary_core krona::gradient krona::diagnostics)
 krona_interface(boundary_physical_ops krona::boundary_scalar_ops krona::flow)
 
+    #==================================
+    #=== SCALAR BOUNDARY CONDITIONS ===
+    #==================================
 add_library(krona_boundary_scalar STATIC src/boundary/scalar/config.cpp)
 add_library(krona::boundary_scalar ALIAS krona_boundary_scalar)
 target_compile_features(krona_boundary_scalar PUBLIC cxx_std_20)

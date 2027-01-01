@@ -46,9 +46,9 @@ using Real = krona::ComputeReal;
 using Space = typename Exec::memory_space;
 
 Exec exec{};
-krona::mesh::device::MeshStorage<Exec> mesh(host_mesh,
-    {.data = krona::mesh::device::MeshData::FaceCells |
-             krona::mesh::device::MeshData::Geometry}, exec);
+krona::mesh::device::MeshStorage<Exec> mesh(host_mesh, {.data = krona::mesh::device::MeshData::FaceCells | 
+                                                                krona::mesh::device::MeshData::Geometry}, exec);
+
 bc::BoundaryLayout<Exec, Real> layout(host_mesh, mesh.view(), exec);
 scalar::Manager<Exec, Real> boundary(layout);
 
@@ -58,9 +58,8 @@ if (layout.catalog().needs_unlabelled())
     boundary.set_unlabelled(scalar::NormalGradient<Real>{0});
 boundary.finalize();
 
-krona::fields::FieldStorage<Real, 1, Exec> temperature(
-    "temperature", layout.required_field_size(),
-    krona::fields::FieldLocation::CellExtnd, exec);
+krona::fields::FieldStorage<Real, 1, Exec> temperature("temperature", layout.required_field_size(),
+                                                       krona::fields::FieldLocation::CellExtnd, exec);
 scalar::Status<Exec> status(exec);
 
 temperature.fill_async(exec, Real{350});
@@ -122,8 +121,7 @@ If any bound patch uses `FixedFlux` (even a locally empty patch), `apply_*` and 
 
 ```cpp
 #include <krona/transport/diffusion/isotropic.hpp>
-const auto law = krona::transport::IsotropicDiffusion{
-    krona::transport::UniformCoefficient<Real>{Real{2}}};
+const auto law = krona::transport::IsotropicDiffusion{krona::transport::UniformCoefficient<Real>{Real{2}}};
 // FixedFlux<Real>{4} yields g_n = -2.
 status.begin_async();
 boundary.apply_async(temperature.view(), status, law);
