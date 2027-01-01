@@ -7,7 +7,7 @@ krona_add_test(NAME solvers.options.defaults TARGET krona_test_solver_options CA
 add_executable(krona_test_solver_config test_config.cpp)
 target_link_libraries(krona_test_solver_config PRIVATE krona_test_harness_host
     krona::transport_scalar_config krona::transport_compressible_config krona::transport_incompressible_config)
-foreach(case IN ITEMS defaults overrides coupled)
+foreach(case IN ITEMS defaults overrides coupled selection validation)
     krona_add_test(NAME "solvers.options.config.${case}" TARGET krona_test_solver_config
         CASE "${case}" LABELS "solvers;options;config" SERIAL)
 endforeach()

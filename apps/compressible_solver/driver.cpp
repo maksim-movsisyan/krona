@@ -74,8 +74,9 @@ int solve(const Options& options, mpi::CommView comm) {
     // parse solver and boundary config
     const auto config = ct::read_config(options.config, comm);
     const auto bc_config = ph::read_config(options.boundary, comm);
-    const auto output_directory = options.output_directory.empty() ? config.output_directory
-                                                                                                : std::filesystem::path{options.output_directory};
+    const auto output_directory = options.output_directory.empty()
+        ? config.output.directory
+        : std::filesystem::path{options.output_directory};
     const bool write_output = !output_directory.empty();
 
     // initialize perfect gas and molecular properties policies
@@ -176,7 +177,7 @@ int solve(const Options& options, mpi::CommView comm) {
     };
     SnapshotWriter snapshot(exec, block);
     if (write_output)
-        register_solution(snapshot, primitives, grad_p.view(), grad_u.view(), grad_t.view(), config.output_gradients);
+        register_solution(snapshot, primitives, grad_p.view(), grad_u.view(), grad_t.view(), config.output.gradients);
 
     const std::string final_name = std::string{flow_name} + ".h5";
     if (!settings.time) {
@@ -195,7 +196,7 @@ int solve(const Options& options, mpi::CommView comm) {
     const auto start_step = restart_offset(initial_step, steps);
     solver.initialize_history(restarting ? initial_step.time : 0.0);
 
-    const auto every = static_cast<std::uint64_t>(config.output_every);
+    const auto every = static_cast<std::uint64_t>(config.output.every);
     std::uint64_t limited_steps = 0;
     for (std::uint64_t index = 0; index < steps; ++index) {
         const auto accepted = start_step + index + 1;

@@ -31,7 +31,7 @@ void wall_units(const Exec& exec) {
 }
 
 /// @brief Checks signed initial data, linear options and restart defaults.
-void configuration(const Exec&) {
+void solver_configuration(const Exec&) {
     check(!parse_config("[flow]").turbulence, "laminar by default");
     const auto cfg = parse_config(R"(
 [flow.initial]
@@ -39,14 +39,16 @@ nu_tilde = -0.25
 [flow.turbulence]
 model = "sa_neg"
 wall_distance = "graph"
+
+[flow.turbulence.nu_tilde]
 relaxation = 0.75
 absolute_tolerance = 0.25
 relative_tolerance = 0.0625
 field_tag = 211
 gradient_tag = 212
-[flow.turbulence.reconstruction]
+[flow.turbulence.nu_tilde.reconstruction]
 method = "linear"
-[flow.linear_solver.nu_tilde]
+[flow.turbulence.nu_tilde.linear_solver]
 maximum_iterations = 37
 )");
     const auto& sa = cfg.turbulence.value();
@@ -88,7 +90,7 @@ void reject_restart(const Exec&) {
 /// @brief Rejects collisions between thermal and SA halo tags.
 void reject_tags(const Exec&) {
     (void)parse_config("[flow.thermal]\nheat_capacity=1\nconductivity=1\n[flow.initial]\nnu_tilde=0\n"
-                       "[flow.turbulence]\nmodel='sa_neg'\nfield_tag=102");
+                       "[flow.turbulence]\nmodel='sa_neg'\n[flow.turbulence.nu_tilde]\nfield_tag=102");
 }
 
 /// @brief Rejects unused SA settings.
@@ -101,7 +103,7 @@ void reject_disabled(const Exec&) { (void)parse_config("[flow.initial]\nnu_tilde
 int main(int argc, char** argv) {
     using namespace sa_setup_tests;
     using test::Case;
-    const std::array cases{Case{"wall_units", wall_units}, Case{"configuration", configuration},
+    const std::array cases{Case{"wall_units", wall_units}, Case{"configuration", solver_configuration},
                            Case{"reject_model", reject_model}, Case{"reject_viscosity", reject_viscosity},
                            Case{"reject_restart", reject_restart}, Case{"reject_tags", reject_tags},
                            Case{"reject_inlet_setting", reject_inlet_setting},

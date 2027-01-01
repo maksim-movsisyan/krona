@@ -34,8 +34,26 @@ Error rejected(Action action, std::string_view path, std::string_view message) {
     throw std::runtime_error("accepted invalid input");
 }
 
+/// @brief Checks defaults, typed choices and unread keys inside optional tables.
+void optional_sections() {
+    auto root = Document::parse("[one]\nmode='fast'\n[two]\nother=1\n[three]\nmode='typo'").root();
+    const auto read_mode = [](Section& child, int& mode) {
+        mode = child.choice_or("mode", mode, {{"fast", 1}, {"slow", 2}});
+    };
+    int mode = 2;
+    root.read_section("absent", read_mode, mode);
+    check(mode == 2, "absent section");
+    root.read_section("one", read_mode, mode);
+    check(mode == 1, "explicit choice");
+    rejected([&] { root.read_section("two", read_mode, mode); }, "two.other", "unexpected key");
+    check(mode == 1, "missing choice preserves the default");
+    rejected([&] { root.read_section("three", read_mode, mode); }, "three.mode", "unsupported choice");
+    root.require_all_read();
+}
+
 /// @brief Exercises only the requested scalar. Other sections include intentionally unusable data.
 void sections() {
+    optional_sections();
     auto patches = Document::parse(R"(
 [[boundary]]
 name = "first"

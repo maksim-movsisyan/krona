@@ -1,9 +1,5 @@
 #pragma once
 
-/// @file
-/// @brief Table lookup and validation of consumed keys.
-/// @see src/configuration/section.cpp
-
 #include <krona/configuration/value.hpp>
 
 #include <optional>
@@ -59,6 +55,34 @@ public:
     [[nodiscard]] T read_or(std::string_view key, T fallback) {
         if (auto value = find(key)) return value->as<T>();
         return fallback;
+    }
+
+    /// @brief Reads a named choice or keeps the default if the key is absent.
+    /// @tparam T Type of the selected option.
+    /// @param key Literal child name.
+    /// @param fallback Value used only when the key is absent.
+    /// @param choices Accepted names and their values.
+    /// @return The selected value.
+    template<class T>
+    [[nodiscard]] T choice_or(std::string_view key, T fallback,
+                              std::initializer_list<std::pair<std::string_view, T>> choices) {
+        if (auto value = find(key)) return value->choice<T>(choices);
+        return fallback;
+    }
+
+    /// @brief Reads an optional table and rejects keys left unread by the reader.
+    /// @tparam Reader Function called with the child section and the supplied arguments.
+    /// @tparam Args Types of the arguments passed by reference.
+    /// @param key Literal child name.
+    /// @param reader Reads the entire child table. Take the section by reference.
+    /// @param args Settings to update only if the table exists.
+    template<class Reader, class... Args>
+    void read_section(std::string_view key, Reader reader, Args&... args) {
+        if (auto value = find(key)) {
+            auto child = value->section();
+            reader(child, args...);
+            child.require_all_read();
+        }
     }
 
     /// @brief Rejects unread direct keys. Call only when this decoder owns the whole table.

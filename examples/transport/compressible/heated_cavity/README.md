@@ -15,7 +15,7 @@ mpirun -np 1 krona_compressible_solver mesh-1.h5 flow.toml bc.toml -v
 ```
 
 For multiple ranks, rerun the partitioner and solver with the same rank count.
-Output is disabled by default. Add `--outdir snapshots` to save the final field snapshot. For a short profiling capture, lower `flow.pseudo_time.maximum_iterations` in a copy of `flow.toml`. The application returns a failure status if it reaches that limit before convergence.
+Output is disabled by default. Add `--outdir snapshots` to save the final field snapshot. For a short profiling capture, lower `flow.pseudo_time.iterations` in a copy of `flow.toml`. With `-v`, the solver reports whether it converged or reached the limit. Both outcomes return success.
 
 ## Wall-normal spacing
 

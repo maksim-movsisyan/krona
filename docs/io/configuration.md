@@ -164,11 +164,48 @@ root.require_all_read(); // Checks only top-level keys of config.toml.
 | `get(key)`, `section(key)` | Marks `key` as read and returns a required `Value` or child `Section`. Throws `Error` if missing. |
 | `read<T>(key)` | Reads a required scalar via `get(key).as<T>()`. |
 | `read_or(key, fallback)` | Returns `fallback` only when `key` is absent. A present key with an invalid type or value still throws `Error`. |
+| `choice_or(key, fallback, choices)` | Maps a string to a typed option. Only an absent key selects the fallback. |
+| `read_section(key, reader, args...)` | Skips a missing table. Otherwise calls `reader(child, args...)` and checks that the reader consumed every key in the child. |
 | `require_all_read()` | Throws `Error` for any unread immediate key in this `Section`. It does not inspect parent or child tables. |
 | `fail(message)` | Throws `Error` at this table's source position and path for custom cross-key checks. |
 
 - Reading the same key more than once is allowed.
 - When several functions decode different keys of the same strict table, pass `Section&` to each helper and call `require_all_read()` once at the end. When a reader only owns part of a shared table (like `[patch.fields]` above), omit `require_all_read()` on that table.
+
+## Solver settings
+
+Use `decode_config()` to read several fields from one document. Each call checks only the selected field. The entire file must have valid TOML syntax.
+
+```cpp
+#include <krona/transport/scalar/config.hpp>
+
+const auto input = krona::configuration::Document::read("scalars.toml");
+const auto dye = krona::transport::scalar::decode_config(input, "dye");
+const auto salt = krona::transport::scalar::decode_config(input, "salt");
+```
+
+For a single solve, use `parse_config()` with TOML text or `read_config()` with a file and an MPI communicator. The scalar solver also takes the field name. Both flow solvers read `[flow]`.
+
+### Add a solver section
+
+Link `krona::transport_config` to reuse the readers in `<krona/transport/config/>`.
+For example, an equation with its own reconstruction and linear solver can read both from the same table.
+
+```cpp
+#include <krona/solvers/scalar/options.hpp>
+#include <krona/transport/config/linear_solver.hpp>
+#include <krona/transport/config/reconstruction.hpp>
+
+void read_equation(krona::configuration::Section& equation, krona::solvers::scalar::Options& options) {
+    namespace config = krona::transport::config;
+    equation.read_section("reconstruction", config::read_reconstruction, options.reconstruction);
+    equation.read_section("linear_solver", config::read_linear_solver, options.linear);
+}
+```
+
+Pass `Section&` so all readers record their keys in the same section. Call `parent.read_section("dye", read_equation, options)` to check the whole equation table. Missing sections leave the equation defaults unchanged.
+
+Put rules for a method in its shared reader. For example, only MUSCL accepts `kappa`. Put restrictions of a particular solver in its own reader. SIMPLE accepts only centroid quadrature.
 
 ## Value conversions and diagnostics
 

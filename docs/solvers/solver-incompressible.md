@@ -247,6 +247,8 @@ See [snapshot fields](../io/solver-fields.md#application-snapshots) for the wall
 ### Thermal runs
 
 Add `[flow.thermal]` to enable the temperature equation.
+Choose its reconstruction in `[flow.thermal.reconstruction]` and its linear solver in `[flow.thermal.linear_solver]`.
+Keep the initial temperature with the other fields in `[flow.initial]`.
 
 ```toml
 [flow.initial]
@@ -258,6 +260,10 @@ temperature = 300.0
 heat_capacity = 1000.0
 conductivity = 0.5
 source = 0.0
+
+[flow.thermal.linear_solver]
+method = "FGMRES"
+relative_tolerance = 1e-6
 ```
 
 The application uses `config.thermal->solver`, a thermal constant-density material and the same physical boundary manager for momentum and energy. Give each velocity inlet a positive absolute temperature. For a pressure outlet with `DIRECTION_TEMPERATURE`, supply a positive backflow temperature. Use `ISOTHERMAL_WALL` for fixed temperature or `HEAT_FLUX_WALL` for specified outward heat flux in W/m². Positive flux removes heat from the fluid.

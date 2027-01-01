@@ -1,11 +1,12 @@
 #pragma once
 
+#include <krona/configuration/document.hpp>
 #include <krona/mpi/communicator.hpp>
 #include <krona/solvers/incompressible/options.hpp>
 #include <krona/solvers/incompressible/thermal_options.hpp>
 #include <krona/solvers/turbulence/options.hpp>
 #include <krona/mesh/host/aux_geometry.hpp>
-#include <krona/transport/scalar/output_options.hpp>
+#include <krona/transport/output_options.hpp>
 #include <array>
 #include <filesystem>
 #include <optional>
@@ -45,10 +46,14 @@ struct Configuration {
     ComputeReal dynamic_viscosity = static_cast<ComputeReal>(1e-3);        ///< Uniform dynamic viscosity.
     std::array<ComputeReal, 3> body_force{};                               ///< Uniform force per unit volume.
     int steps = 1;                                                         ///< Number of physical steps for a transient run.
-    scalar::OutputOptions output;                                          ///< Snapshot directory and interval.
-
+    OutputOptions output;                                                  ///< Snapshot directory and interval.
     solvers::incompressible::Options solver;                               ///< SIMPLE controls, material constants and discretization.
 };
+
+/// @brief Reads the flow settings from an existing document.
+/// @param input Parsed solver input.
+/// @return Validated settings for this solver.
+[[nodiscard]] Configuration decode_config(const configuration::Document& input);
 
 /// @brief Parses and validates the [flow] table locally.
 /// @param text Complete TOML input containing [flow].
