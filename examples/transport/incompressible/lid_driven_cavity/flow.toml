@@ -106,7 +106,7 @@ preconditioner_update_every = 1                         # Matrix revisions betwe
 # method = "first_order"                                # Same choices and conditional keys as flow.numerics.reconstruction.
 # cell_limiter = "none"
 #
-# [flow.linear_solver.temperature]
+# [flow.thermal.linear_solver]
 # method = "FGMRES"                                     # Default: "FGMRES".
 # preconditioner = "RELAXATION"                         # Default: "RELAXATION".
 # # relative_tolerance = 1e-10                          # Unset uses 1e-5 in float and 1e-10 in double solver precision.
@@ -116,7 +116,7 @@ preconditioner_update_every = 1                         # Matrix revisions betwe
 # verify_residual = false                               # Default: false.
 # side = "automatic"                                    # Default: "automatic".
 #
-# [flow.linear_solver.temperature.trilinos]
+# [flow.thermal.linear_solver.trilinos]
 # preconditioner_update_every = 1                       # Default: 1.
 
 [flow.compatibility]

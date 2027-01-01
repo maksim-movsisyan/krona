@@ -2,7 +2,7 @@
 
 #include <filesystem>
 
-namespace krona::transport::scalar {
+namespace krona::transport {
 
 /// @brief Controls where and when the application writes field snapshots.
 struct OutputOptions {
@@ -11,4 +11,4 @@ struct OutputOptions {
     int every = 0;                   ///< Accepted transient steps between snapshots. Zero writes only the final field.
 };
 
-} // namespace krona::transport::scalar
+} // namespace krona::transport

@@ -829,13 +829,28 @@ krona_interface(transport_transient krona::transport_assembly krona::time_deriva
 # Option types are available even without a linear algebra backend.
 krona_interface(solver_options krona::linalg_options krona::mpi)
 
+add_library(krona_transport_config STATIC
+    src/transport/config/gradient.cpp
+    src/transport/config/reconstruction.cpp
+    src/transport/config/quadrature.cpp
+    src/transport/config/diffusion.cpp
+    src/transport/config/time.cpp
+    src/transport/config/linear_solver.cpp
+    src/transport/config/output.cpp
+    src/transport/config/snapshot.cpp)
+add_library(krona::transport_config ALIAS krona_transport_config)
+krona_public_headers(krona_transport_config PUBLIC)
+target_link_libraries(krona_transport_config
+    PUBLIC krona::configuration krona::solver_options
+    PRIVATE krona::warnings)
+
 add_library(krona_transport_scalar_config STATIC src/transport/scalar/config.cpp)
 add_library(krona::transport_scalar_config ALIAS krona_transport_scalar_config)
 krona_public_headers(krona_transport_scalar_config PUBLIC)
 target_compile_features(krona_transport_scalar_config PUBLIC cxx_std_20)
 target_link_libraries(krona_transport_scalar_config
-    PUBLIC krona::solver_options
-    PRIVATE krona::warnings krona::toml_config)
+    PUBLIC krona::solver_options krona::configuration
+    PRIVATE krona::warnings krona::transport_config krona::configuration_mpi)
 
 krona_interface(transport_scalar_diffusion krona::transport_balance krona::transport_diffusion krona::mesh_device krona::boundary_scalar_ops krona::gradient krona::mpi krona::diagnostics)
 krona_interface(transport_scalar_convection krona::transport_balance krona::mesh_device krona::boundary_scalar_ops krona::reconstruction_mesh krona::fields krona::mpi krona::diagnostics)
@@ -871,19 +886,21 @@ add_library(krona::transport_compressible_config ALIAS krona_transport_compressi
 krona_public_headers(krona_transport_compressible_config PUBLIC)
 target_compile_features(krona_transport_compressible_config PUBLIC cxx_std_20)
 target_link_libraries(krona_transport_compressible_config
-    PUBLIC krona::solver_options
-    PRIVATE krona::warnings krona::toml_config)
+    PUBLIC krona::solver_options krona::configuration
+    PRIVATE krona::warnings krona::transport_config krona::configuration_mpi)
 
     #================================
     #=== INCOMPRESSIBLE TRANSPORT ===
     #================================
-add_library(krona_transport_incompressible_config STATIC src/transport/incompressible/config.cpp)
+add_library(krona_transport_incompressible_config STATIC
+    src/transport/incompressible/config.cpp
+    src/transport/incompressible/equations.cpp)
 add_library(krona::transport_incompressible_config ALIAS krona_transport_incompressible_config)
 krona_public_headers(krona_transport_incompressible_config PUBLIC)
 target_compile_features(krona_transport_incompressible_config PUBLIC cxx_std_20)
 target_link_libraries(krona_transport_incompressible_config
-    PUBLIC krona::solver_options
-    PRIVATE krona::warnings krona::toml_config)
+    PUBLIC krona::solver_options krona::configuration
+    PRIVATE krona::warnings krona::transport_config krona::configuration_mpi)
 
 krona_interface(transport_incompressible
     krona::transport_balance

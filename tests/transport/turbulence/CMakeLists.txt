@@ -102,7 +102,7 @@ set(setup_failures reject_model reject_viscosity reject_restart reject_tags reje
     reject_inlet_setting reject_backflow_setting)
 set(setup_messages "model must be sa_neg" "requires positive flow.transport.dynamic_viscosity"
     "mutually exclusive" "tags must not overlap" "nu_tilde settings require"
-    "unexpected key 'inlet'" "unexpected key 'backflow'")
+    "flow.turbulence.inlet: unexpected key" "flow.turbulence.backflow: unexpected key")
 foreach(case message IN ZIP_LISTS setup_failures setup_messages)
     krona_add_expect_failure_test(
         NAME "transport.turbulence.setup.${case}"

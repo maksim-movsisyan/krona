@@ -91,24 +91,6 @@ side = "automatic"                                      # "automatic", "left", o
 # rbiluk_level_of_fill = 0                              # Used only with RBILUK / SCHWARZ.
 preconditioner_update_every = 1                         # Matrix revisions between preconditioner refreshes. Default: 1.
 
-[flow.linear_solver.temperature]
-method = "FGMRES"                                       # Krylov solver for the coupled temperature equation. Default: "FGMRES".
-preconditioner = "RELAXATION"                           # Backend-specific name ("NONE" disables). Default: "RELAXATION".
-# relative_tolerance = 1e-10                            # Unset uses 1e-5 in float and 1e-10 in double solver precision.
-absolute_tolerance = 0.0                                # Nonnegative absolute tolerance. Default: 0.0.
-maximum_iterations = 500                                # Max iterations per temperature solve. Default: 500.
-restart_length = 50                                     # Krylov subspace size for restarted methods. Default: 50.
-verify_residual = false                                 # Recompute true b - A*x after the solve. Default: false.
-side = "automatic"                                      # "automatic", "left", or "right" (backend-dependent). Default: "automatic".
-
-[flow.linear_solver.temperature.trilinos]
-# orthogonalization = "IMGS"                            # Belos orthogonalization: "ICGS", "IMGS", or "DGKS".
-relaxation_type = "Jacobi"                              # Ifpack2 RELAXATION method.
-relaxation_sweeps = 1                                   # Positive sweep count for Ifpack2 RELAXATION.
-relaxation_damping = 1.0                                # Positive damping factor for Ifpack2 RELAXATION.
-# rbiluk_level_of_fill = 0                              # Nonnegative fill level for RBILUK (direct or inside SCHWARZ).
-preconditioner_update_every = 1                         # Matrix revisions between preconditioner refreshes. Default: 1.
-
 [flow.thermal]
 heat_capacity = 1000.0                                  # Required positive specific heat c_p in J/(kg K).
 conductivity = 1.0                                      # Required positive thermal conductivity k in W/(m K).
@@ -126,6 +108,24 @@ tvd_limiter = "van_leer"                                # Only for "tvd". Also a
                                                         # "monotonized_central", "van_albada", and "koren". Default: "van_leer".
 skew_correction = true                                  # Only for "muscl_kappa" and "tvd". Default: true.
 # regularization = 0.0                                  # Only for "venkatakrishnan". Nonnegative, in K. Default: 0.0.
+
+[flow.thermal.linear_solver]
+method = "FGMRES"                                       # Krylov solver for the coupled temperature equation. Default: "FGMRES".
+preconditioner = "RELAXATION"                           # Backend-specific name ("NONE" disables). Default: "RELAXATION".
+# relative_tolerance = 1e-10                            # Unset uses 1e-5 in float and 1e-10 in double solver precision.
+absolute_tolerance = 0.0                                # Nonnegative absolute tolerance. Default: 0.0.
+maximum_iterations = 500                                # Max iterations per temperature solve. Default: 500.
+restart_length = 50                                     # Krylov subspace size for restarted methods. Default: 50.
+verify_residual = false                                 # Recompute true b - A*x after the solve. Default: false.
+side = "automatic"                                      # "automatic", "left", or "right" (backend-dependent). Default: "automatic".
+
+[flow.thermal.linear_solver.trilinos]
+# orthogonalization = "IMGS"                            # Belos orthogonalization: "ICGS", "IMGS", or "DGKS".
+relaxation_type = "Jacobi"                              # Ifpack2 RELAXATION method.
+relaxation_sweeps = 1                                   # Positive sweep count for Ifpack2 RELAXATION.
+relaxation_damping = 1.0                                # Positive damping factor for Ifpack2 RELAXATION.
+# rbiluk_level_of_fill = 0                              # Nonnegative fill level for RBILUK (direct or inside SCHWARZ).
+preconditioner_update_every = 1                         # Matrix revisions between preconditioner refreshes. Default: 1.
 
 [flow.compatibility]
 # relative_tolerance = 1e-10                            # Defaults to max(1e-10, 1024 * epsilon of AccumulationReal).

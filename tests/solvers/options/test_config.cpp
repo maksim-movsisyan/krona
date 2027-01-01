@@ -84,7 +84,7 @@ heat_capacity=2
 conductivity=1
 [flow.turbulence]
 model="sa_neg"
-[flow.linear_solver.temperature]
+[flow.thermal.linear_solver]
 restart_length=13
 )");
     check(config.thermal && config.turbulence, "optional equations");
@@ -98,6 +98,91 @@ restart_length=13
     check(temperature.linear.restart_length == 13 && temperature.field_tag == 101 && sa.field_tag == 111,
           "per-equation controls");
     check_linear(sa.linear, solvers::turbulence::Options{}.scalar.linear);
+}
+
+/// @brief Reads two consumers from the same document, leaving unrelated tables alone.
+void selection(mpi::CommView) {
+    const auto input = configuration::Document::parse(R"(
+[scalars.other.time]
+scheme = false
+[scalars."dye.red".numerics.reconstruction]
+method = "linear"
+cell_limiter = "venkatakrishnan"
+regularization = 0.25
+[scalars."dye.red".linear_solver]
+side = "left"
+[scalars."dye.red".output]
+directory = "out"
+gradients = true
+every = 4
+[flow.time]
+scheme = "bdf2"
+transient_rhie_chow_lag = false
+[flow.numerics.diffusion]
+nonorthogonal_correction = true
+nonorthogonal_correctors = 2
+[flow.linear_solver.pressure]
+restart_length = 17
+)", "case.toml");
+    const auto dye = transport::scalar::decode_config(input, "dye.red");
+    check(dye.solver.reconstruction.regularization == 0.25, "literal field name");
+    check(dye.solver.linear.side == linalg::PreconditioningSide::Left, "preconditioning side");
+    check(dye.output.gradients && dye.output.every == 4 && dye.output.directory == "out", "snapshot settings");
+
+    const auto flow = transport::incompressible::decode_config(input);
+    check(flow.solver.time_scheme == Scheme::Bdf2 && !flow.solver.transient_rhie_chow_lag, "extended time table");
+    check(flow.solver.nonorthogonal_correctors == 2, "extended diffusion table");
+    auto expected = solvers::incompressible::Options{}.pressure_linear;
+    expected.restart_length = 17;
+    check_linear(flow.solver.pressure_linear, expected);
+    check_linear(flow.solver.momentum_linear, solvers::incompressible::Options{}.momentum_linear);
+
+    try {
+        (void)transport::scalar::decode_config(input, "other");
+        check(false, "invalid scheme accepted");
+    } catch (const configuration::Error& error) {
+        check(error.source == "case.toml" && error.line == 3 && error.path == "scalars.other.time.scheme",
+              "source location and selected field");
+    }
+}
+
+/// @brief Checks that a bad setting fails at its own path.
+/// @tparam Decode Function that reads the selected solver.
+/// @param decode Call expected to throw.
+/// @param path Key or table that must report the error.
+template<class Decode>
+void reject(Decode decode, std::string_view path) {
+    try {
+        decode();
+        check(false, "invalid configuration accepted");
+    } catch (const configuration::Error& error) {
+        check(error.path == path, error.what());
+    }
+}
+
+/// @brief Rejects misplaced controls, typos and incompatible solver settings.
+void validation(mpi::CommView) {
+    const auto simple = [](std::string_view text, std::string_view path) {
+        reject([&] { (void)transport::incompressible::parse_config(text); }, path);
+    };
+    simple("[flow.thermal]\nheat_capacity=1\nconductivity=1\n[flow.linear_solver.temperature]",
+           "flow.linear_solver.temperature");
+    simple("[flow.turbulence]\nmodel='sa_neg'\nrelaxation=0.7", "flow.turbulence.relaxation");
+    simple("[flow.turbulence]\nmodel='sa_neg'\n[flow.turbulence.nu_tilde.linear_solver.trilinos]\nswep=2",
+           "flow.turbulence.nu_tilde.linear_solver.trilinos.swep");
+    simple("[flow.initial]\npressure=0\n[flow.turbulence]\nmodel='sa_neg'", "flow.initial.nu_tilde");
+    simple("[flow.numerics.convection]\nquadrature='gauss'", "flow.numerics.convection");
+    simple("[flow.time]\nscheme='steady'\ndt=1", "flow.time");
+    simple("[flow.linear_solver.pressure]\nrestart_length=0", "flow.linear_solver.pressure");
+    simple("[flow.linear_solver.pressure.trilinos]\nrelaxation_damping=0",
+           "flow.linear_solver.pressure.trilinos.relaxation_damping");
+    reject([] { (void)transport::scalar::parse_config("[scalars.phi.numerics.reconstruction]\nkappa=0", "phi"); },
+           "scalars.phi.numerics.reconstruction.kappa");
+    reject([] { (void)transport::scalar::parse_config("[scalars.phi.initial]\nsnapshot='a'\nvalue=1", "phi"); },
+           "scalars.phi.initial.snapshot");
+    reject([] { (void)transport::compressible::parse_config(
+        "[flow.initial]\nsnapshot='a'\n[flow.pseudo_time]\nmaximum_iterations=3"); },
+        "flow.pseudo_time.maximum_iterations");
 }
 
 /// @brief Rejects two explicit zero tolerances.
@@ -123,6 +208,7 @@ void unknown_scheme(mpi::CommView) {
 int main(int argc, char** argv) {
     using krona::test::host::Case;
     const std::array cases{Case{"defaults", defaults}, Case{"overrides", overrides}, Case{"coupled", coupled},
+                           Case{"selection", selection}, Case{"validation", validation},
                            Case{"zero_tolerances", zero_tolerances}, Case{"unsupported_limiter", unsupported_limiter},
                            Case{"unknown_scheme", unknown_scheme}};
     return krona::test::host::run(argc, argv, "solvers.options.config", cases);

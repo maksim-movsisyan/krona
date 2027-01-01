@@ -109,20 +109,27 @@ nu_tilde = 0.0005
 [flow.turbulence]
 model = "sa_neg"
 wall_distance = "geometric"
+
+[flow.turbulence.nu_tilde]
 relaxation = 0.7
 relative_tolerance = 1e-6
 absolute_tolerance = 1e-12
 field_tag = 111
 gradient_tag = 112
 
-[flow.turbulence.reconstruction]
+[flow.turbulence.nu_tilde.reconstruction]
 method = "first_order"
 cell_limiter = "none"
 
-[flow.linear_solver.nu_tilde]
+[flow.turbulence.nu_tilde.linear_solver]
 method = "FGMRES"
 preconditioner = "RELAXATION"
 ```
+
+Choose the model and wall distance method in `[flow.turbulence]`.
+The tolerances in `[flow.turbulence.nu_tilde]` control the nonlinear SA residual.
+The tolerances in `[flow.turbulence.nu_tilde.linear_solver]` control each linear solve.
+Omit the `nu_tilde` table to use the equation defaults.
 
 Set a positive `dynamic_viscosity` in `[flow.transport]`. For a uniform start, set
 `nu_tilde` in `[flow.initial]` even if it is zero. All values of `nu_tilde` are signed and use m²/s.

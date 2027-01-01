@@ -1,8 +1,9 @@
 #pragma once
 
+#include <krona/configuration/document.hpp>
 #include <krona/mpi/communicator.hpp>
 #include <krona/solvers/scalar/options.hpp>
-#include <krona/transport/scalar/output_options.hpp>
+#include <krona/transport/output_options.hpp>
 #include <array>
 #include <filesystem>
 #include <optional>
@@ -36,6 +37,12 @@ struct Configuration {
     int steps = 1;                    ///< Number of requested transient steps.
     OutputOptions output;             ///< Snapshot destination and frequency.
 };
+
+/// @brief Reads one named scalar from an existing document.
+/// @param input Parsed solver input.
+/// @param field Literal scalar name under [scalars].
+/// @return Validated settings for this solver.
+[[nodiscard]] Configuration decode_config(const configuration::Document& input, std::string_view field);
 
 /// @brief Parses only the selected scalar table from TOML text.
 /// @param text Complete TOML input containing `[scalars.<field>]`.
