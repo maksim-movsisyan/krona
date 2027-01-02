@@ -8,12 +8,15 @@ Pass the solver execution instance, the block layout returned by `import_mesh_hd
 
 ```cpp
 krona::snapshot::Reader reader(exec, block, comm);
-reader.add(pressure);
-reader.add(velocity);
+reader.add(pressure, velocity);
 const auto step = reader.read(path);
 ```
 
-For cell fields, `add(field)` restores **only owned cells**, even when the [writer](writer.md) saved boundary values too. This lets the solver rebuild ghosts and evaluate the current boundary conditions at `step.time`. The caller handles halo exchange, boundary conditions and physical checks such as positive temperature. The returned `io::solver_fields::Step` also provides the saved index `step.step` and time increment `step.dt`.
+Each `add` call accepts one or more writable fields. They can have different locations, layouts and scalar types. The reader registers each field in order and resolves its file precision separately.
+
+For cell fields, `add` restores **only owned cells**, even when the [writer](writer.md) saved boundary values too. This lets the solver rebuild ghosts and evaluate the current boundary conditions at `step.time`. The caller handles halo exchange, boundary conditions and physical checks such as positive temperature. The returned `io::solver_fields::Step` also provides the saved index `step.step` and time increment `step.dt`.
+
+For transient continuation, [restart_offset](schedule.md) checks the range of physical indices before the time loop.
 
 Call `read(path)` collectively on a completed snapshot. All ranks use the same path and register the same ordered datasets, including ranks with no local boundary faces. Register at least one dataset. The first read closes registration. Call `read` again to load another file into the same arrays.
 

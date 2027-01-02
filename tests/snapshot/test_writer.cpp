@@ -101,11 +101,8 @@ void roundtrip(const Exec& exec) {
     AllocationCounter counter;
     // Enough device workspace for just one three-component row.
     snapshot::Writer writer(exec, block, comm, {.max_scratch_bytes = 3 * sizeof(Real)});
-    writer.add(std::as_const(u));
-    writer.add(aos);
-    writer.add(p);
-    writer.add(prefix);
-    writer.add(wall);
+    writer.add(std::as_const(u), aos, p);
+    writer.add<Real>(prefix, wall);
     writer.add_cells<std::int64_t>(std::string{"ids"}, ids);
     writer.add_owned<std::int64_t>("separate", Kokkos::subview(ids, std::pair{0, 3}));
     writer.add_boundary("separate", boundary);

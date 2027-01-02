@@ -8,8 +8,7 @@ Pass the execution instance that updates the fields, the block layout returned b
 
 ```cpp
 krona::snapshot::Writer writer(exec, block, comm);
-writer.add(pressure);
-writer.add(velocity);
+writer.add(pressure, velocity);
 if (save_gradients) writer.add(velocity_gradient);
 writer.finalize();
 
@@ -19,7 +18,7 @@ for (const auto& step : steps) {
 }
 ```
 
-Here the fields are named [FieldStorage](../fields/fields.md) objects tagged `CellExtnd`. Each `step` is an `io::solver_fields::Step` with the accepted index, time and time increment. Supply a fresh path for each snapshot. The caller chooses the output directory and frequency.
+Here the fields are named [FieldStorage](../fields/fields.md) objects tagged `CellExtnd`. Each `step` is an `io::solver_fields::Step` with the accepted index, time and time increment. Supply a fresh path for each snapshot. The caller can supply paths directly or use a [schedule](schedule.md).
 
 - Registration copies names and borrows the source addresses. It leaves field values untouched.
 - Call `finalize()` once on all ranks. It prepares host spans, validates the ordered schema across ranks   and allocates the shared packing buffer if needed. Register at least one field.
@@ -29,7 +28,7 @@ Here the fields are named [FieldStorage](../fields/fields.md) objects tagged `Ce
 
 ## Select rows
 
-`add(field)` uses the name and location on the field. Rows refer to the local block. Let `O` be the owned count, `C` the cell count including ghosts, and `B` the boundary face count.
+`add(pressure, velocity, ...)` registers one or more named fields in argument order. Each field supplies its own name and location. The fields can have different layouts, component counts and storage types. An explicit file type applies to the whole call, as in `writer.add<float>(pressure, velocity)`. Use separate calls for different file types. Rows refer to the local block. Let `O` be the owned count, `C` the cell count including ghosts, and `B` the boundary face count.
 
 | Field location | Input rows | Rows in `owned_cells` | Rows in `boundary_faces` |
 | --- | --- | --- | --- |
@@ -79,6 +78,8 @@ For example, the first boundary input to `speed` is `u(C, ...)`. The evaluator n
 Supported results are arithmetic scalars, `Kokkos::Array<T, N>`, `math::Vector3`, `math::Matrix3`, `math::StaticMatrix` and `math::SymmetricTensor3`. Arrays keep their element order. Matrices use row-major order. A symmetric tensor stores six entries in xx, yy, zz, xy, xz, yz order.
 
 ### Return several fields in one pass
+
+For turbulence fields, see the [viscosity and wall outputs](../transport/turbulence/transport-turbulence.md#snapshot-output).
 
 Use `outputs(...)` when several fields share a calculation. Each `field<N>` gives a dataset name and its component count. The default width is one. Here `sample(b)` returns a vector and two scalars for a boundary face.
 
