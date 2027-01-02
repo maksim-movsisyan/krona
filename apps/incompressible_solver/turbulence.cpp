@@ -30,42 +30,37 @@ void WallPatches::prepare(const mesh::host::MeshPart& host, mesh::host::MeshAuxC
     mpi::require(!stats.unreachable_owned, "SA-neg: every cell needs a reachable no-slip wall");
 }
 
-TurbulenceOutput::TurbulenceOutput(const Exec& exec, const mesh::host::MeshPart& host,
-                                   const WallPatches& walls, SnapshotWriter<Exec>& writer)
-    : exec_(exec),
-      wall_(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "no_slip"),
-            static_cast<std::size_t>(host.n_faces - host.n_inner_faces)),
-      viscosity_("turbulent_viscosity", static_cast<std::size_t>(host.n_cells) + wall_.extent(0),
-                 fields::FieldLocation::CellExtnd, exec),
-      ratio_("turbulent_viscosity_ratio", viscosity_.size(), fields::FieldLocation::CellExtnd, exec),
-      shear_("wall_shear_stress", wall_.extent(0), fields::FieldLocation::Custom, exec),
-      friction_("friction_velocity", wall_.extent(0), fields::FieldLocation::Custom, exec),
-      y_plus_("y_plus", wall_.extent(0), fields::FieldLocation::Custom, exec) {
-    auto mask = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, wall_);
-    for (std::size_t b = 0; b < wall_.extent(0); ++b) {
-        const auto patch = host.face_patch[static_cast<std::size_t>(host.n_inner_faces) + b];
-        mask(b) = patch == mesh::invalid_patch_id ? static_cast<std::uint8_t>(walls.unlabelled)
-                                                  : walls.labelled[static_cast<std::size_t>(patch)];
+Kokkos::View<const std::uint8_t*, execution::MemorySpace>
+WallPatches::mask(const mesh::host::MeshPart& host, const execution::ExecutionSpace& exec) const {
+    const auto first = static_cast<std::size_t>(host.n_inner_faces);
+    const auto count = static_cast<std::size_t>(host.n_faces) - first;
+    Kokkos::View<std::uint8_t*, execution::MemorySpace> wall(
+        Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "no_slip"), count);
+    auto flags = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, wall);
+    for (std::size_t b = 0; b < count; ++b) {
+        const auto patch = host.face_patch[first + b];
+        flags(b) = patch == mesh::invalid_patch_id ? static_cast<std::uint8_t>(unlabelled)
+                                                  : labelled[static_cast<std::size_t>(patch)];
     }
-    Kokkos::deep_copy(exec, wall_, mask);
+    Kokkos::deep_copy(exec, wall, flags);
     exec.fence("SA-neg: uploaded wall mask");
-    writer.add_field(viscosity_.name(), viscosity_.view());
-    writer.add_field(ratio_.name(), ratio_.view());
-    writer.add_boundary_field(shear_.name(), shear_.view());
-    writer.add_boundary_field(friction_.name(), friction_.view());
-    writer.add_boundary_field(y_plus_.name(), y_plus_.view());
+    return wall;
 }
 
-void TurbulenceOutput::refresh(mesh::device::MeshView<Space> mesh, mesh::device::AuxGeometryView<Space> geometry,
-                               fields::FieldStorage<StorageReal, 9, Exec>::view_type gradient,
-                               fields::FieldStorage<ComputeReal, 1, Exec>::const_view_type eddy,
-                               ComputeReal rho, ComputeReal mu) {
-    using Policy = Kokkos::RangePolicy<Exec, Kokkos::IndexType<std::size_t>>;
-    std::size_t invalid = 0;
-    Kokkos::parallel_reduce("sa/snapshot", Policy(exec_, 0, viscosity_.size()),
-        detail::SampleTurbulence{mesh, geometry, gradient, eddy, rho, mu, wall_, viscosity_.view(),
-                                 ratio_.view(), shear_.view(), friction_.view(), y_plus_.view()}, invalid);
-    mpi::require(invalid == 0, "SA-neg: invalid wall data or unrepresentable output");
+void add_turbulence_output(snapshot::Writer<>& writer, mesh::device::MeshView<> mesh,
+                           mesh::device::AuxGeometryView<> geometry,
+                           Kokkos::View<const std::uint8_t*, execution::MemorySpace> wall,
+                           fields::FieldStorage<StorageReal, 9>::view_type gradient,
+                           fields::FieldStorage<ComputeReal, 1>::const_view_type eddy, ComputeReal rho, ComputeReal mu) {
+    using snapshot::field;
+    using snapshot::outputs;
+    writer.add_extended(outputs(field("turbulent_viscosity"), field("turbulent_viscosity_ratio")),
+                        detail::ViscosityOutput{eddy, mu});
+    const auto& g = mesh.geometry;
+    writer.add_boundary(outputs(field<3>("wall_shear_stress"), field("friction_velocity"), field("y_plus")),
+                        detail::WallOutput{wall, gradient, g.face_normal_x, g.face_normal_y, g.face_normal_z,
+                                           geometry.face_normal_dist, static_cast<std::size_t>(mesh.sizes.n_cells),
+                                           static_cast<std::size_t>(mesh.sizes.n_inner_faces), rho, mu});
 }
 
 } // namespace krona::apps::incompressible_solver

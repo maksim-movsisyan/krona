@@ -1,59 +1,61 @@
 #pragma once
 
 #include <krona/fields/field_storage.hpp>
-#include <krona/mesh/device/aux_view.hpp>
-#include <krona/mesh/device/mesh_view.hpp>
 #include <krona/transport/turbulence/wall_units.hpp>
+
+#include <cstdint>
 
 namespace krona::apps::incompressible_solver::detail {
 
-/// @brief Packs viscosity for output and evaluates wall quantities at boundary entries.
-struct SampleTurbulence {
-    using Exec = execution::ExecutionSpace;
-    using Space = Exec::memory_space;
-    using Scalar = fields::FieldStorage<StorageReal, 1, Exec>::view_type;
-    using Real = ComputeReal;
+/// @brief Samples the accepted eddy viscosity and its ratio to molecular viscosity.
+struct ViscosityOutput {
+    fields::FieldStorage<ComputeReal, 1>::const_view_type eddy; ///< Dynamic eddy viscosity.
+    ComputeReal mu;                                             ///< Molecular dynamic viscosity.
 
-    mesh::device::MeshView<Space> mesh;                            ///< Normals and face offsets.
-    mesh::device::AuxGeometryView<Space> geometry;                 ///< Normal owner-to-face distances.
-    fields::FieldStorage<StorageReal, 9, Exec>::view_type du;      ///< Velocity gradient at each boundary face.
-    fields::FieldStorage<Real, 1, Exec>::const_view_type eddy;     ///< Current eddy viscosity.
-    Real rho;                                                      ///< Density.
-    Real mu;                                                       ///< Molecular dynamic viscosity.
-    Kokkos::View<const std::uint8_t*, Space> wall;                 ///< No-slip mask in boundary order.
-    Scalar viscosity;                                              ///< Eddy viscosity in snapshot precision.
-    Scalar ratio;                                                  ///< Eddy to molecular viscosity ratio.
-    fields::FieldStorage<StorageReal, 3, Exec>::view_type shear;   ///< Tangential stress on the wall.
-    Scalar friction;                                               ///< Friction velocity.
-    Scalar y_plus;                                                 ///< Dimensionless wall distance.
+    /// @brief Fills both results from the same sample in computation precision.
+    /// @tparam Output Two scalar destinations in snapshot order.
+    /// @param i Owned cell or extended boundary index.
+    /// @param out Results for this row.
+    template<class Output>
+    KOKKOS_INLINE_FUNCTION void operator()(std::size_t i, Output out) const {
+        const auto value = eddy(i);
+        out.template set<0>(value);
+        out.template set<1>(value / mu);
+    }
+};
 
-    /// @brief Writes one row and counts values that cannot be saved.
-    /// @param i Extended cell index.
-    /// @param invalid Number of invalid values in this reduction.
-    KOKKOS_INLINE_FUNCTION void operator()(std::size_t i, std::size_t& invalid) const {
-        viscosity(i) = static_cast<StorageReal>(eddy(i));
-        ratio(i) = static_cast<StorageReal>(eddy(i) / mu);
-        if (!Kokkos::isfinite(viscosity(i)) || !Kokkos::isfinite(ratio(i))) ++invalid;
-        const auto cells = static_cast<std::size_t>(mesh.sizes.n_cells);
-        if (i < cells) return;
-        const auto b = i - cells;
-        const auto f = static_cast<std::size_t>(mesh.sizes.n_inner_faces) + b;
-        transport::turbulence::WallUnits<Real> value{};
+/// @brief Evaluates the three wall quantities together, leaving zeros on other patches.
+struct WallOutput {
+    using FaceArray = Kokkos::View<const GeometryReal*, execution::MemorySpace, Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+
+    Kokkos::View<const std::uint8_t*, execution::MemorySpace> wall; ///< Retained no-slip mask in boundary order.
+    fields::FieldStorage<StorageReal, 9>::view_type du;             ///< Extended velocity derivatives.
+    FaceArray nx, ny, nz;                                          ///< Outward face normals.
+    FaceArray height;                                              ///< Normal owner-to-face distance.
+    std::size_t cells;                                             ///< First extended boundary entry.
+    std::size_t inner;                                             ///< First boundary face in mesh order.
+    ComputeReal rho;                                               ///< Density.
+    ComputeReal mu;                                                ///< Molecular dynamic viscosity.
+
+    /// @brief Computes the shear, friction velocity and owner height in wall units once per face.
+    /// @tparam Output One vector and two scalar destinations in snapshot order.
+    /// @param b Local boundary index starting at zero.
+    /// @param out Results for this face.
+    template<class Output>
+    KOKKOS_INLINE_FUNCTION void operator()(std::size_t b, Output out) const {
+        transport::turbulence::WallUnits<ComputeReal> value{};
         if (wall(b)) {
-            const auto& g = mesh.geometry;
-            const math::Vector3<GeometryReal> n{g.face_normal_x(f), g.face_normal_y(f), g.face_normal_z(f)};
-            const numerics::viscous::VelocityGradient<Real> gradient{
+            const auto i = cells + b;
+            const auto f = inner + b;
+            const math::Vector3<GeometryReal> normal{nx(f), ny(f), nz(f)};
+            const numerics::viscous::VelocityGradient<ComputeReal> gradient{
                 du(i, 0), du(i, 1), du(i, 2), du(i, 3), du(i, 4), du(i, 5), du(i, 6), du(i, 7), du(i, 8)};
-            value = transport::turbulence::wall_units(gradient, n, static_cast<Real>(geometry.face_normal_dist(f)), rho, mu);
-            if (!value.valid) ++invalid;
+            value = transport::turbulence::wall_units(gradient, normal, static_cast<ComputeReal>(height(f)), rho, mu);
+            if (!value.valid) return out.fail();
         }
-        const auto tau = math::cast<StorageReal>(value.shear);
-        shear(b, 0) = tau.x;
-        shear(b, 1) = tau.y;
-        shear(b, 2) = tau.z;
-        friction(b) = static_cast<StorageReal>(value.friction_velocity);
-        y_plus(b) = static_cast<StorageReal>(value.y_plus);
-        if (!math::isfinite(tau) || !Kokkos::isfinite(friction(b)) || !Kokkos::isfinite(y_plus(b))) ++invalid;
+        out.template set<0>(value.shear);
+        out.template set<1>(value.friction_velocity);
+        out.template set<2>(value.y_plus);
     }
 };
 

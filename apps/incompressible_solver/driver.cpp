@@ -1,6 +1,5 @@
 #include "driver.hpp"
 #include "cli.hpp"
-#include "snapshot.hpp"
 #include "temperature.hpp"
 #include "turbulence.hpp"
 
@@ -17,6 +16,9 @@
 #include <krona/io/solver_mesh/hdf5_reader.hpp>
 #include <krona/mesh/device/aux_storage.hpp>
 #include <krona/mesh/device/mesh_storage.hpp>
+#include <krona/snapshot/reader.hpp>
+#include <krona/snapshot/schedule.hpp>
+#include <krona/snapshot/writer.hpp>
 #include <krona/solvers/incompressible/solver.hpp>
 #include <krona/transport/balance/providers.hpp>
 
@@ -78,12 +80,10 @@ int run_case(Model model, const inc::Configuration& config, const Options& optio
     if (config.turbulence) sa_bc = turb::sa::decode_config(input, bc);
     const auto directory = options.output_directory.empty() ? config.output.directory
                                                             : std::filesystem::path{options.output_directory};
-    const std::string final_name = "incompressible.h5";
     const Exec exec;
     io::solver_mesh::BlockLayout block;
     const auto host = io::solver_mesh::import_mesh_hdf5(options.mesh, comm, block);
     mpi::require(host.n_cells_g > 0, "Incompressible flow: solver mesh must contain cells");
-    if (!directory.empty()) create_snapshot_directory(directory, comm);
 
     using mesh::AuxGeomType;
     auto mask = AuxGeomType::FaceNormalDistance | AuxGeomType::FaceAreaOverNormalDistance |
@@ -130,7 +130,27 @@ int run_case(Model model, const inc::Configuration& config, const Options& optio
                    viscosity, controls, comm, exec);
         q = sa->variable();
     }
-    const auto initial = initialize_fields(exec, config.initial, block, comm, p, u, t, q);
+
+    io::solver_fields::Step initial;
+    const auto& state = config.initial;
+    if (state.snapshot.empty()) {
+        pressure.fill_async(exec, state.pressure);
+        for (std::size_t i = 0; i < 3; ++i)
+            Kokkos::deep_copy(exec, u.component(static_cast<int>(i)), state.velocity[i]);
+        if constexpr (Model::thermal) temperature->fill_async(exec, state.temperature);
+        if (q) Kokkos::deep_copy(exec, q->component(0), state.nu_tilde);
+    } else {
+        snapshot::Reader reader(exec, block, comm);
+        reader.add(pressure, velocity);
+        if (q) reader.add_owned("nu_tilde", *q);
+        if constexpr (Model::thermal) reader.add(*temperature);
+        initial = reader.read(state.snapshot);
+        if constexpr (Model::thermal) {
+            const auto range = temperature_range(exec, *t, static_cast<std::size_t>(block.owned_cells.count));
+            mpi::require(range.min_val > 0, "Incompressible flow: initial temperature must be positive");
+        }
+    }
+
     si::SimpleSolver<Exec, Real> solver(host, device.view(), connectivity.view(), geometry.view(),
                                         device.halo_plan(), u, p, grad_u.view(), grad_p.view(), mass_flux.view(),
                                         settings, comm, exec);
@@ -174,38 +194,34 @@ int run_case(Model model, const inc::Configuration& config, const Options& optio
         }
     };
 
-    std::optional<TurbulenceOutput> diagnostics;
-    SnapshotWriter snapshot(exec, block);
-    if (!directory.empty()) {
-        snapshot.add_field("pressure", p);
-        snapshot.add_field("velocity", u);
-        if constexpr (Model::thermal) snapshot.add_field("temperature", *t);
+    const auto files = snapshot::Schedule::prepare(comm, directory, "incompressible.h5",
+                                                    static_cast<std::uint64_t>(config.output.every));
+    snapshot::Writer writer(exec, block, comm);
+    if (files.enabled()) {
+        writer.add(pressure, velocity);
+        if constexpr (Model::thermal) writer.add(*temperature);
         if (sa) {
-            snapshot.add_field("nu_tilde", *q);
-            diagnostics.emplace(exec, host, walls, snapshot);
-            if (config.output.gradients) snapshot.add_field("nu_tilde_gradient", sa->gradient());
+            writer.add_extended("nu_tilde", *q);
+            add_turbulence_output(writer, device.view(), geometry.view(), walls.mask(host, exec),
+                                  grad_u.view(), sa->eddy_viscosity(), static_cast<Real>(settings.density),
+                                  config.dynamic_viscosity);
+            if (config.output.gradients) writer.add_extended("nu_tilde_gradient", sa->gradient());
         }
         if (config.output.gradients) {
-            snapshot.add_field("pressure_gradient", grad_p.view());
-            snapshot.add_field("velocity_gradient", grad_u.view());
-            if constexpr (Model::thermal) snapshot.add_field("temperature_gradient", grad_t->view());
+            writer.add(grad_p, grad_u);
+            if constexpr (Model::thermal) writer.add(*grad_t);
         }
+        writer.finalize();
     }
-
-    const auto save = [&](const std::filesystem::path& path, io::solver_fields::Step step) {
-        if (diagnostics)
-            diagnostics->refresh(device.view(), geometry.view(), grad_u.view(), sa->eddy_viscosity(),
-                                 static_cast<Real>(settings.density), config.dynamic_viscosity);
-        snapshot.write(path, step, comm);
-    };
 
     if (settings.time_scheme == Scheme::Steady) {
         const auto result = with_material([&](const auto& material) {
             return solver.solve_steady(boundary, material, force);
         });
         update_temperature(Real{0});
-        if (!directory.empty())
-            save(directory / final_name, {static_cast<std::uint64_t>(result.iterations), 0, 0});
+        const io::solver_fields::Step saved{static_cast<std::uint64_t>(result.iterations), 0, 0};
+        const auto path = files.path(saved, true);
+        if (!path.empty()) writer.write(path, saved);
         if (root) {
             std::fprintf(stderr, "KRONA %s: ", program);
             report_result(result);
@@ -214,8 +230,7 @@ int run_case(Model model, const inc::Configuration& config, const Options& optio
     }
 
     const auto steps = static_cast<std::uint64_t>(config.steps);
-    const auto offset = restart_offset(initial, steps);
-    const auto every = static_cast<std::uint64_t>(config.output.every);
+    const auto offset = snapshot::restart_offset(initial, steps);
     const double start = initial.dt > 0 ? initial.time : 0.0;
     mpi::require(std::abs(start) <= std::numeric_limits<Real>::max(),
                  "Incompressible flow: initial time is unrepresentable");
@@ -239,9 +254,9 @@ int run_case(Model model, const inc::Configuration& config, const Options& optio
                          step.scheme == Scheme::Bdf2 ? "bdf2" : "backward_euler");
             report_result(step.solve);
         }
-        const auto path = snapshot_path(directory, final_name, every, accepted, i + 1 == steps);
-        if (!path.empty())
-            save(path, {accepted, static_cast<double>(time), settings.time_step});
+        const io::solver_fields::Step saved{accepted, static_cast<double>(time), settings.time_step};
+        const auto path = files.path(saved, i + 1 == steps);
+        if (!path.empty()) writer.write(path, saved);
     }
     if (root)
         std::fprintf(stderr, "KRONA %s: completed %d physical step(s) at t=%.17g, %d accepted at the iteration limit\n",

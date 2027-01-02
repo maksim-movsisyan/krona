@@ -31,6 +31,20 @@ struct TemperatureRange {
     }
 };
 
+/// @brief Checks owned temperatures on the solver instance, including after restart.
+/// @param exec Execution instance used to update the temperature.
+/// @param field Extended absolute temperature field.
+/// @param owned Number of owned cells.
+/// @return Local extrema with a nonpositive minimum for invalid input.
+inline TemperatureRange::Reducer::value_type temperature_range(
+    const execution::ExecutionSpace& exec, solvers::incompressible::ThermalCoupling<>::Field field, std::size_t owned) {
+    TemperatureRange::Reducer::value_type range;
+    using Policy = Kokkos::RangePolicy<execution::ExecutionSpace, Kokkos::IndexType<std::size_t>>;
+    Kokkos::parallel_reduce("incompressible/temperature_range", Policy(exec, 0, owned),
+                            TemperatureRange{field}, TemperatureRange::Reducer{range});
+    return range;
+}
+
 /// @brief Solves one energy equation and checks the resulting absolute temperatures.
 /// @tparam Boundary Physical boundary manager with thermal data.
 /// @param energy Coupled scalar solver.
@@ -56,10 +70,7 @@ void solve_temperature(solvers::incompressible::ThermalCoupling<>& energy,
         : energy.advance(projected, conductivity, source);
     mpi::require(result.time == time, "Incompressible flow: temperature and velocity times differ");
 
-    TemperatureRange::Reducer::value_type range;
-    using Policy = Kokkos::RangePolicy<execution::ExecutionSpace, Kokkos::IndexType<std::size_t>>;
-    Kokkos::parallel_reduce("incompressible/temperature_range", Policy(exec, 0, boundary.owned_cells()),
-                            TemperatureRange{field}, TemperatureRange::Reducer{range});
+    const auto range = temperature_range(exec, field, boundary.owned_cells());
     mpi::require(range.min_val > 0, "Incompressible flow: temperature must remain finite and positive");
     if (verbosity == Verbosity::quiet) return;
     const double minimum = mpi::allreduce<mpi::Reduction::min>(comm, range.min_val);

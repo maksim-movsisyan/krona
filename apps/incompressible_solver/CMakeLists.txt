@@ -2,4 +2,4 @@ add_executable(krona_incompressible_solver ../incompressible_solver.cpp cli.cpp 
 target_link_libraries(krona_incompressible_solver PRIVATE
     krona::transport_incompressible_config krona::boundary_physical
     krona::transport_turbulence_config krona::configuration_mpi
-    krona::solver_incompressible krona::solver_turbulence krona::mesh_io krona::solver_fields krona_solver_cli krona::warnings)
+    krona::solver_incompressible krona::solver_turbulence krona::mesh_io krona::snapshot krona_solver_cli krona::warnings)

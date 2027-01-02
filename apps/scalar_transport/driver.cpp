@@ -5,29 +5,25 @@
 #include <krona/boundary/scalar/config.hpp>
 #include <krona/boundary/scalar/tabulated_config.hpp>
 #include <krona/fields/field_storage.hpp>
-#include <krona/io/solver_fields/hdf5.hpp>
 #include <krona/io/solver_mesh/hdf5_reader.hpp>
 #include <krona/mesh/device/aux_storage.hpp>
 #include <krona/mesh/device/mesh_storage.hpp>
+#include <krona/snapshot/reader.hpp>
+#include <krona/snapshot/schedule.hpp>
+#include <krona/snapshot/writer.hpp>
 #include <krona/solvers/scalar/solver.hpp>
 #include <krona/transport/scalar/config.hpp>
 #include <krona/transport/diffusion/isotropic.hpp>
 #include <krona/transport/balance/providers.hpp>
 
-#include "../field_snapshot.hpp"
-#include "../snapshot_writer.hpp"
 #include "../krona.hpp"
 
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <limits>
-#include <span>
-#include <string>
-#include <string_view>
 #include <utility>
 
 namespace krona::apps::scalar_transport {
@@ -57,7 +53,6 @@ int solve(const Options& options, mpi::CommView comm) {
 
     const auto output_directory = options.output_directory.empty()
         ? config.output.directory : std::filesystem::path{options.output_directory};
-    const bool write_output = !output_directory.empty();
 
     const Real density = static_cast<Real>(config.density);
     const Real diffusion_coefficient = static_cast<Real>(config.diffusion);
@@ -73,7 +68,6 @@ int solve(const Options& options, mpi::CommView comm) {
     io::solver_mesh::BlockLayout block;
     const auto host = io::solver_mesh::import_mesh_hdf5(options.mesh, comm, block);
     mpi::require(host.n_cells_g > 0, "Scalar transport: solver mesh must contain cells");
-    if (write_output) create_snapshot_directory(output_directory, comm);
 
     if (verbose) {
         std::fwrite(krona::banner::banner.data(), 1, krona::banner::banner.size(), stderr);
@@ -100,7 +94,6 @@ int solve(const Options& options, mpi::CommView comm) {
     const mesh::device::AuxConnectivityStorage connectivity(host_conn, exec);
     const mesh::device::AuxGeometryStorage geometry(host_geom, exec);
     const auto m = device.view();
-    const std::size_t owned = static_cast<std::size_t>(m.sizes.n_own);
 
     const boundary::BoundaryLayout<Exec, Real> layout(host, m, exec);
     bc::TabulatedManager<Exec, Real> boundary(layout);
@@ -111,29 +104,24 @@ int solve(const Options& options, mpi::CommView comm) {
     const auto flux = make_mass_flux(exec, config.velocity, density, boundary.catalog(),
                                     m.sizes.n_inner_faces, m.sizes.n_faces);
 
-    fields::FieldStorage<StorageReal, 1, Exec> phi(
-        config.field, boundary.required_field_size(), fields::FieldLocation::CellExtnd, exec);
+    fields::FieldStorage<StorageReal, 1, Exec> phi(config.field, boundary.required_field_size(), 
+                                                   fields::FieldLocation::CellExtnd, exec);
     const auto gradient_name = config.field + "_gradient";
-    fields::FieldStorage<StorageReal, 3, Exec> gradient(
-        gradient_name, boundary.required_field_size(), fields::FieldLocation::CellExtnd, exec);
-
-    const auto q = phi.view().component(0);
-    const auto q_owned = Kokkos::subview(q, std::pair<std::size_t, std::size_t>{0, owned});
+    fields::FieldStorage<StorageReal, 3, Exec> gradient(gradient_name, boundary.required_field_size(), 
+                                                        fields::FieldLocation::CellExtnd, exec);
 
     const auto& initial = config.initial;
     field_io::Step initial_step;
     if (!initial.snapshot.empty()) {
-        auto values = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, q_owned);
-        mpi::require(values.extent(0) == 0 || values.span_is_contiguous(),
-                     "Scalar transport: initial snapshot buffer is not contiguous");
-        const std::array fields{InitialSnapshotField<StorageReal>{config.field, 1, {values.data(), owned}}};
-        initial_step = read_initial_snapshot<StorageReal>(initial.snapshot, block, comm, fields);
-        Kokkos::deep_copy(exec, q_owned, values);
-        exec.fence("scalar transport: initial snapshot ready");
+        snapshot::Reader reader(exec, block, comm);
+        reader.add(phi);
+        initial_step = reader.read(initial.snapshot);
     } else {
         const auto value = initial.value.value_or(0.0);
         mpi::require(std::isfinite(value) && std::abs(value) <= std::numeric_limits<StorageReal>::max(),
                      "Scalar transport: initial value is unrepresentable");
+        const auto owned = static_cast<std::size_t>(block.owned_cells.count);
+        const auto q_owned = Kokkos::subview(phi.view().component(0), std::pair{std::size_t{0}, owned});
         Kokkos::deep_copy(exec, q_owned, static_cast<StorageReal>(value));
     }
 
@@ -148,9 +136,7 @@ int solve(const Options& options, mpi::CommView comm) {
     }
     const tt::DensityVolumeMass mass{m.geometry.cell_volume, density};
     const int steps = steady ? 1 : config.steps;
-    const auto start_step = !steady && initial_step.dt > 0 ? initial_step.step : 0;
-    mpi::require(start_step <= std::numeric_limits<std::uint64_t>::max() - static_cast<std::uint64_t>(steps),
-                 "Scalar transport: step counter exhausted");
+    const auto start_step = steady ? 0 : snapshot::restart_offset(initial_step, static_cast<std::uint64_t>(steps));
     Real time = 0;
     if (!steady) {
         mpi::require(std::abs(initial_step.time) <= std::numeric_limits<Real>::max(),
@@ -158,17 +144,19 @@ int solve(const Options& options, mpi::CommView comm) {
         time = static_cast<Real>(initial_step.time);
         solver.initialize_history(mass, time);
     }
-    SnapshotWriter snapshot(exec, block);
-    if (write_output) {
-        snapshot.add_field(config.field, phi.view());
-        if (config.output.gradients) snapshot.add_field(gradient_name, gradient.view());
+    const auto files = snapshot::Schedule::prepare(comm, output_directory, "scalar.h5",
+                                                    static_cast<std::uint64_t>(config.output.every));
+    snapshot::Writer writer(exec, block, comm);
+    if (files.enabled()) {
+        writer.add(phi);
+        if (config.output.gradients) writer.add(gradient);
+        writer.finalize();
     }
 
-    const bool periodic = !steady && config.output.every > 0;
     const double dt = steady ? 0 : static_cast<double>(static_cast<Real>(solver_config.time_step));
     for (int step = 0; step < steps; ++step) {
         const auto result = steady ? solver.solve_steady(boundary, flux, law, source)
-                                   : solver.advance(boundary, flux, law, mass, source);
+                                                             : solver.advance(boundary, flux, law, mass, source);
         time = result.time;
         const auto accepted = start_step + static_cast<std::uint64_t>(step + 1);
         if (detailed) {
@@ -180,14 +168,9 @@ int solve(const Options& options, mpi::CommView comm) {
                          static_cast<unsigned long long>(accepted), static_cast<double>(time), updates);
         }
 
-        const bool final_step = step + 1 == steps;
-        const bool write = write_output &&
-            (final_step || (periodic && accepted % static_cast<std::uint64_t>(config.output.every) == 0));
-        if (write) {
-            const auto name = periodic ? "step_" + std::to_string(accepted) + ".h5" : "scalar.h5";
-            const field_io::Step saved{steady ? 0 : accepted, static_cast<double>(time), dt};
-            snapshot.write(output_directory / name, saved, comm);
-        }
+        const field_io::Step saved{steady ? 0 : accepted, static_cast<double>(time), dt};
+        const auto path = files.path(saved, step + 1 == steps);
+        if (!path.empty()) writer.write(path, saved);
     }
 
     if (verbose)
