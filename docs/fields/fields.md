@@ -88,6 +88,7 @@ The upload, fill, and kernel share `exec`, so they execute in order without inte
 | `OwnCell` | `own_cells` | `n_own` | Owned cells only. |
 | `Cell` | `cells` | `n_cells` | Owned cells followed by MPI ghost cells. |
 | `CellExtnd` | `cells + bfaces` | `n_cells + (n_faces - n_inner_faces)` | Cells plus one trailing slot per boundary face. |
+| `BoundaryFace` | `bfaces` | `n_faces - n_inner_faces` | One row per boundary face in mesh order. |
 | `Face` | `faces` | `n_faces` | All local faces (internal, partition, boundary). |
 | `Node` | `nodes` | `n_nodes` | All local nodes. |
 | `Custom` | Explicit count | — | Caller-defined length (e.g. scratch buffers). |

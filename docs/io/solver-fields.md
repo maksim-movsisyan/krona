@@ -4,6 +4,8 @@ A field snapshot stores named arrays for one decomposed KRONA mesh. Keep the mes
 
 Link `krona::mesh_io` for the mesh reader and `krona::solver_fields` for field I/O. The overload of `import_mesh_hdf5` that returns a `BlockLayout` requires a mesh with a decomposition ID. Earlier v2 meshes can still be loaded through the two-argument mesh reader. To create field snapshots for such a case, export the mesh with the current writer.
 
+For Kokkos fields, see the [snapshot writer](../snapshot/writer.md). It prepares the host buffers for this API.
+
 ## Application snapshots
 
 The three solver applications write their solution fields in `/fields/owned_cells` and `/fields/boundary_faces`. Each row holds one cell or one boundary face. Velocity components follow Cartesian order. MPI ghosts are omitted.

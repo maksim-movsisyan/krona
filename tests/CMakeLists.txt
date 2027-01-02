@@ -20,6 +20,7 @@ add_subdirectory(mesh)
 add_subdirectory(fields)
 add_subdirectory(diagnostics)
 add_subdirectory(io)
+add_subdirectory(snapshot)
 add_subdirectory(halo)
 add_subdirectory(linalg)
 

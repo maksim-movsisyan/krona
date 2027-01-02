@@ -230,6 +230,7 @@ private:
         case FieldLocation::Cell: return sizes_.cells;
         case FieldLocation::CellExtnd: return sizes_.cells + sizes_.bfaces; // The caller maps each boundary face to a slot after the owned and ghost cells.
         case FieldLocation::Face: return sizes_.faces;
+        case FieldLocation::BoundaryFace: return sizes_.bfaces;
         case FieldLocation::Node: return sizes_.nodes;
         case FieldLocation::Custom: break;
         }

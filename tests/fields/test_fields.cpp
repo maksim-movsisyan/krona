@@ -348,6 +348,9 @@ void aos(const Exec& exec) {
 void extended(const Exec& exec) {
     // Two owned cells, two ghosts and three boundary slots occupy consecutive ranges.
     FieldsManager<> fields({.own_cells = 2, .cells = 4, .faces = 9, .bfaces = 3, .nodes = 6}, exec);
+    auto wall = fields.add_field_async<Real, 3>("wall", FieldLocation::BoundaryFace);
+    equal(wall.size(), std::size_t{3}, "Boundary fields use the boundary face count");
+    check(fields.get_field("wall")->location() == FieldLocation::BoundaryFace, "Boundary location is retained");
     auto scalar = fields.add_field_async("extended", FieldLocation::CellExtnd);
     fields.add_field_async("cells", FieldLocation::Cell);
     fields.add_field_async("explicit_extended", 7, FieldLocation::CellExtnd);

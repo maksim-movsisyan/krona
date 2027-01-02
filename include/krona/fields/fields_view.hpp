@@ -40,7 +40,7 @@ public:
     static constexpr int components = Components;
 
     /// @brief Constructs an empty view that does not refer to any allocation.
-    KOKKOS_INLINE_FUNCTION FieldView() = default;
+    KOKKOS_DEFAULTED_FUNCTION FieldView() = default;
 
     /// @brief Borrows an existing Kokkos array with the matching type, shape and layout.
     /// @param data Unmanaged Kokkos view descriptor to wrap.
