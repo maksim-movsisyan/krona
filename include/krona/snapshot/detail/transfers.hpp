@@ -2,6 +2,7 @@
 
 #include <krona/fields/transfer.hpp>
 #include <krona/snapshot/detail/computed.hpp>
+#include <krona/snapshot/detail/layout.hpp>
 
 #include <algorithm>
 #include <functional>
@@ -14,27 +15,6 @@
 
 namespace krona::snapshot::detail {
 
-/// @brief Finds data already in file order. Separate pack components may belong to different allocations.
-/// @tparam T Output scalar type.
-/// @tparam Input Field view, rank-one view or component pack.
-/// @tparam Pack Flattened descriptors of the input.
-/// @param input Original view, used to prove that all components share one allocation.
-/// @param pack Borrowed components in file order.
-/// @return Base address for a direct transfer, or null when packing is needed.
-template<class T, class Input, class Pack>
-const T* contiguous_data(const Input& input, const Pack& pack) {
-    if constexpr (Pack::homogeneous && std::is_same_v<std::remove_const_t<typename Pack::value_type>, T>) {
-        if constexpr (Pack::components == 1) {
-            const auto view = pack.template component<0>();
-            if (view.stride(0) == 1) return view.data();
-        } else if constexpr (requires { input.kokkos_view(); }) {
-            const auto view = input.kokkos_view();
-            if (view.stride(0) == Pack::components && view.stride(1) == 1) return view.data();
-        }
-    }
-    return nullptr;
-}
-
 /// @brief Packs a range without copying or converting any rows outside it.
 /// @tparam Exec Execution space used for the transfer.
 /// @tparam Pack Source component descriptors.
@@ -46,10 +26,8 @@ const T* contiguous_data(const Input& input, const Pack& pack) {
 /// @param buffer Destination with exactly enough space for this range (slice of scratch buffer).
 /// @param indices Compile-time list of components.
 template<class Exec, class Pack, class Buffer, std::size_t... I>
-void pack_async(const Exec& exec, const Pack& pack, Rows rows, Buffer buffer, std::index_sequence<I...> /*indices*/) {
-    const auto range = std::pair{rows.first, rows.first + rows.count};
-    const auto slice = fields::pack(Kokkos::subview(pack.template component<I>(), range)...);
-    fields::copy_to_dofs_async(exec, slice, buffer);
+void pack_async(const Exec& exec, const Pack& pack, Rows rows, Buffer buffer, std::index_sequence<I...> indices) {
+    fields::copy_to_dofs_async(exec, slice(pack, rows, indices), buffer);
 }
 
 /// @brief Packs whole rows into a shared workspace, copying each chunk before reusing it.
@@ -197,10 +175,9 @@ private:
     /// @param row_bytes Bytes in one row of all outputs produced together.
     /// @return Maximum number of rows to process per kernel.
     std::size_t reserve(std::size_t bytes, std::size_t row_bytes) {
-        const auto capacity = (limit_ ? std::min(limit_, bytes) : bytes) / row_bytes;
-        mpi::require(capacity > 0, "Snapshot: scratch limit cannot hold one output row");
-        scratch_bytes_ = std::max(scratch_bytes_, capacity * row_bytes);
-        return capacity;
+        const auto required = workspace_bytes(bytes, row_bytes, limit_);
+        scratch_bytes_ = std::max(scratch_bytes_, required);
+        return required / row_bytes;
     }
 
     /// @brief Builds a refresh operation for nonempty data that cannot be borrowed by HDF5.

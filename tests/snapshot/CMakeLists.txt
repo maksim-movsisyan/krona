@@ -74,3 +74,49 @@ computed_reject(overflow "nonfinite or out-of-range result for 'overflow'" 1)
 computed_reject(nan "nonfinite or out-of-range result for 'nan'" 1)
 computed_reject(integer "nonfinite or out-of-range result for 'integer'" 1)
 computed_reject(collision "duplicate field name" 1)
+
+add_executable(krona_test_snapshot_reader test_reader.cpp)
+target_link_libraries(krona_test_snapshot_reader PRIVATE krona_test_harness krona::snapshot)
+
+foreach(ranks IN ITEMS 1 4)
+    krona_add_test(
+        NAME "snapshot.reader.roundtrip.np${ranks}"
+        TARGET krona_test_snapshot_reader
+        CASE roundtrip
+        RANKS "${ranks}"
+        LABELS "snapshot;mpi"
+        TIMEOUT 90)
+endforeach()
+
+foreach(case IN ITEMS fallback chunks)
+    krona_add_test(
+        NAME "snapshot.reader.${case}"
+        TARGET krona_test_snapshot_reader
+        CASE "${case}"
+        LABELS "snapshot;unit")
+endforeach()
+
+function(reader_reject case diagnostic)
+    krona_add_expect_failure_test(
+        NAME "snapshot.reader.reject_${case}"
+        TARGET krona_test_snapshot_reader
+        CASE "${case}"
+        EXPECT "${diagnostic}"
+        REMOVE_FILES "reject_${case}.h5"
+        LABELS "snapshot;contract"
+        TIMEOUT 30)
+endfunction()
+
+reader_reject(empty "no input fields registered")
+reader_reject(length "incorrect destination length")
+reader_reject(late "reader registration is closed")
+reader_reject(missing "field 'missing' is missing")
+reader_reject(boundary "field 'p' is missing")
+reader_reject(width "unexpected component count")
+reader_reject(integer "must be integral")
+reader_reject(floating "must be floating point")
+reader_reject(negative "field 'ids' contains nonfinite or out-of-range values")
+reader_reject(overflow "field 'p' contains nonfinite or out-of-range values")
+reader_reject(nonfinite "field 'p' contains nonfinite or out-of-range values")
+reader_reject(mesh "different mesh decomposition")
+reader_reject(duplicate "duplicate field name")
