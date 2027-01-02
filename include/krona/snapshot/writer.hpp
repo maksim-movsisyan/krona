@@ -42,20 +42,17 @@ public:
     Writer(const Writer&) = delete;
     Writer& operator=(const Writer&) = delete;
 
-    /// @brief Uses a field's name and location. Cell fields omit ghosts. Extended fields also save boundary values.
-    /// @tparam T File scalar type, independent of the field's storage precision.
-    /// @tparam Field Named FieldStorage with a mesh location.
-    /// @param field Persistent source storage, mutable or read-only.
-    template<class T = StorageReal, class Field>
-    void add(Field& field) {
-        using enum fields::FieldLocation;
-        switch (field.location()) {
-        case OwnCell: return add_owned<T>(field.name(), field.view());
-        case Cell: return bind<T>(field.name(), field.view(), block_.cells.count, Location::OwnedCells);
-        case CellExtnd: return add_extended<T>(field.name(), field.view());
-        case BoundaryFace: return add_boundary<T>(field.name(), field.view());
-        default: mpi::fatal("Snapshot: unsupported automatic field location, select an explicit source range");
-        }
+    /// @brief Returns the mesh slices used to validate inputs of computed fields.
+    /// @return Layout for this rank, valid for the lifetime of the writer.
+    [[nodiscard]] const io::solver_mesh::BlockLayout& layout() const { return block_; }
+
+    /// @brief Registers one or more named fields in order, including boundary values for extended fields.
+    /// @tparam T File scalar type for all fields in this call.
+    /// @tparam Fields Named storage types with independent locations, layouts and component counts.
+    /// @param fields Persistent source fields, mutable or read-only.
+    template<class T = StorageReal, class... Fields> requires (sizeof...(Fields) > 0)
+    void add(Fields&... fields) {
+        (add_one<T>(fields), ...);
     }
 
     /// @brief Saves the owned prefix and boundary suffix under the same name, skipping ghosts.
@@ -136,6 +133,22 @@ private:
     std::vector<std::function<void(Transfers&)>> pending_;  ///< Operations to prepare once at finalization.
     Transfers transfers_;                                   ///< Persistent host data and shared device workspace.
     bool ready_ = false;                                    ///< True after collective setup succeeds.
+
+    /// @brief Uses a field's name and location. Cell fields omit ghosts. Extended fields also save boundary values.
+    /// @tparam T File scalar type, independent of the field's storage precision.
+    /// @tparam Field Named FieldStorage with a mesh location.
+    /// @param field Persistent source storage, mutable or read-only.
+    template<class T, class Field>
+    void add_one(Field& field) {
+        using enum fields::FieldLocation;
+        switch (field.location()) {
+        case OwnCell: return add_owned<T>(field.name(), field.view());
+        case Cell: return bind<T>(field.name(), field.view(), block_.cells.count, Location::OwnedCells);
+        case CellExtnd: return add_extended<T>(field.name(), field.view());
+        case BoundaryFace: return add_boundary<T>(field.name(), field.view());
+        default: mpi::fatal("Snapshot: unsupported automatic field location, select an explicit source range");
+        }
+    }
 
     /// @brief Selects a stored field, a single return value or a group evaluator.
     /// @tparam T File scalar type.

@@ -65,10 +65,7 @@ void roundtrip(const Exec& exec) {
 
     AllocationCounter counter;
     snap::Reader reader(exec, block, comm, {.max_scratch_bytes = 24});
-    reader.add(pressure);
-    reader.add(wall);
-    reader.add(local);
-    reader.add(owned);
+    reader.add(pressure, wall, local, owned);
     reader.add_extended("velocity", velocity.view());
     reader.add_extended("aos", aos.view());
     reader.add_owned(std::string{"mixed"}, f::pack(Kokkos::subview(strided, Kokkos::ALL(), 1), extra));

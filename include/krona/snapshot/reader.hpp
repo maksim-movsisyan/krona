@@ -39,19 +39,12 @@ public:
     Reader(const Reader&) = delete;
     Reader& operator=(const Reader&) = delete;
 
-    /// @brief Registers a named field for restart. Cell fields restore only owned rows.
-    /// @tparam Field Writable FieldStorage with a mesh location.
-    /// @param field Persistent solver storage. BoundaryFace fields read boundary data.
-    template<class Field>
-    void add(Field& field) {
-        using enum fields::FieldLocation;
-        switch (field.location()) {
-        case OwnCell: return bind(field.name(), field.view(), block_.owned_cells.count, Location::OwnedCells);
-        case Cell: return bind(field.name(), field.view(), block_.cells.count, Location::OwnedCells);
-        case CellExtnd: return bind(field.name(), field.view(), extended_size(), Location::OwnedCells);
-        case BoundaryFace: return add_boundary(field.name(), field.view());
-        default: detail::read_error(field.name(), "has an unsupported automatic location");
-        }
+    /// @brief Registers one or more named fields in order. Cell fields restore only owned rows.
+    /// @tparam Fields Writable storage types with independent locations, layouts and component counts.
+    /// @param fields Persistent destinations, one per requested dataset.
+    template<class... Fields> requires (sizeof...(Fields) > 0)
+    void add(Fields&... fields) {
+        (add_one(fields), ...);
     }
 
     /// @brief Reads owned_cells, falling back to the local owned prefix of cells.
@@ -130,6 +123,21 @@ private:
     std::vector<Request> requests_;                    ///< Destinations in registration order.
     std::vector<io::solver_fields::ReadField> fields_; ///< Host spans for the current file.
     Scratch scratch_;                                  ///< Shared by all unpacking kernels.
+
+    /// @brief Registers a named field for restart. Cell fields restore only owned rows.
+    /// @tparam Field Writable FieldStorage with a mesh location.
+    /// @param field Persistent solver storage. BoundaryFace fields read boundary data.
+    template<class Field>
+    void add_one(Field& field) {
+        using enum fields::FieldLocation;
+        switch (field.location()) {
+        case OwnCell: return bind(field.name(), field.view(), block_.owned_cells.count, Location::OwnedCells);
+        case Cell: return bind(field.name(), field.view(), block_.cells.count, Location::OwnedCells);
+        case CellExtnd: return bind(field.name(), field.view(), extended_size(), Location::OwnedCells);
+        case BoundaryFace: return add_boundary(field.name(), field.view());
+        default: detail::read_error(field.name(), "has an unsupported automatic location");
+        }
+    }
 
     /// @brief Returns the checked extent of an extended array.
     /// @return Local cells plus boundary faces.
