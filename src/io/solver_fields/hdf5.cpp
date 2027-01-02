@@ -56,18 +56,20 @@ void append_string(std::string& schema, std::string_view value) {
     schema += value;
 }
 
-std::string collective_schema(std::string_view operation, const std::filesystem::path& path,
-                              const BlockLayout& block, mpi::CommView comm) {
+/// @brief Encodes the operation and mesh information shared by all ranks.
+/// @param operation Collective operation name.
+/// @param block Local mesh block.
+/// @param comm Mesh communicator.
+/// @return Common prefix for the collective checks.
+std::string layout_schema(std::string_view operation, const BlockLayout& block, mpi::CommView comm) {
     mpi::require(mpi::is_active() && !comm.is_null(), "Field I/O requires an active communicator");
     mpi::require_main_thread();
-    mpi::require(!path.empty(), "Field snapshot path is empty");
     mpi::require(block.decomposition_id != solver_mesh::DecompositionId{} && block.blocks == comm.size() &&
                  block.rank == comm.rank() && block.block >= 0 && block.block < block.blocks,
                  "Field I/O requires the layout returned by the mesh reader on this communicator");
 
     std::string schema;
     append_string(schema, operation);
-    append_string(schema, path.string());
     for (const auto byte : block.decomposition_id) append_number(schema, byte);
     for (const auto location : locations) {
         const auto& slice = slice_for(block, location);
@@ -75,6 +77,20 @@ std::string collective_schema(std::string_view operation, const std::filesystem:
                      "Invalid field row range in mesh layout");
         append_number(schema, slice.total);
     }
+    return schema;
+}
+
+/// @brief Adds a shared file path to the mesh and operation checks.
+/// @param operation Collective operation name.
+/// @param path File path supplied on every rank.
+/// @param block Local mesh block.
+/// @param comm Mesh communicator.
+/// @return Prefix used by the file operations.
+std::string collective_schema(std::string_view operation, const std::filesystem::path& path,
+                              const BlockLayout& block, mpi::CommView comm) {
+    auto schema = layout_schema(operation, block, comm);
+    mpi::require(!path.empty(), "Field snapshot path is empty");
+    append_string(schema, path.string());
     return schema;
 }
 
@@ -221,6 +237,14 @@ void inspect_group(hid_t file, const BlockLayout& block, Location location, std:
 }
 
 } // namespace
+
+void validate_write_fields(const BlockLayout& block, mpi::CommView comm, std::span<const WriteField> fields) {
+    mpi::guarded([&] {
+        auto schema = layout_schema("validate_write", block, comm);
+        append_fields(schema, block, fields);
+        require_matching_schema(std::move(schema), comm);
+    });
+}
 
 void export_fields_hdf5(const std::filesystem::path& path, const BlockLayout& block,
                         mpi::CommView comm, Step step, std::span<const WriteField> fields) {

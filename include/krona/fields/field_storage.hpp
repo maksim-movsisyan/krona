@@ -15,12 +15,13 @@ namespace krona::fields {
 
 /// @brief Describes what each entry represents. FieldsManager uses it to choose the field length.
 enum class FieldLocation {
-    OwnCell,    ///< One entry per cell owned by this rank.
-    Cell,       ///< Owned cells followed by MPI ghost cells.
-    CellExtnd,  ///< Cell entries followed by one extra slot per boundary face.
-    Face,       ///< One entry per local face, including partition interfaces and boundaries.
-    Node,       ///< One entry per local node.
-    Custom      ///< Caller-defined entries with an explicit count.
+    OwnCell,      ///< One entry per cell owned by this rank.
+    Cell,         ///< Owned cells followed by MPI ghost cells.
+    CellExtnd,    ///< Cell entries followed by one extra slot per boundary face.
+    Face,         ///< One entry per local face, including partition interfaces and boundaries.
+    BoundaryFace, ///< One entry per boundary face, in boundary order.
+    Node,         ///< One entry per local node.
+    Custom        ///< Caller-defined entries with an explicit count.
 };
 
 /// @brief Selects whether FieldsManager queues a fill with T{} or leaves the values untouched.
@@ -34,7 +35,7 @@ struct FieldSizes {
     std::size_t own_cells = 0; ///< Cells owned by this rank.
     std::size_t cells = 0;     ///< Total of owned and MPI ghost cells.
     std::size_t faces = 0;     ///< All local faces, including the boundary faces.
-    std::size_t bfaces = 0;    ///< Boundary faces, used to size the tail of a CellExtnd field.
+    std::size_t bfaces = 0;    ///< Boundary faces, used for BoundaryFace and the tail of CellExtnd.
     std::size_t nodes = 0;     ///< All local nodes.
 };
 

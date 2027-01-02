@@ -69,7 +69,14 @@ struct SnapshotInfo {
     std::vector<FieldInfo> fields;
 };
 
-/// @brief Collectively writes a new field snapshot and refuses to overwrite an existing file.
+/// @brief Checks the layout and ordered output schema across ranks without reading values or opening a file.
+/// @param block Local slices returned by the mesh reader.
+/// @param comm Mesh communicator.
+/// @param fields Local descriptors with their final buffer lengths.
+void validate_write_fields(const solver_mesh::BlockLayout& block, mpi::CommView comm,
+                           std::span<const WriteField> fields);
+
+/// @brief Collectively writes a field snapshot. Use a fresh path to preserve earlier output.
 /// All ranks supply the same path, step and ordered field descriptors. Buffers hold this block's
 /// rows and may be empty. The block layout comes from import_mesh_hdf5 on the same communicator.
 void export_fields_hdf5(const std::filesystem::path& path, const solver_mesh::BlockLayout& block,
