@@ -2,7 +2,9 @@
 
 #include <krona/fields/field_storage.hpp>
 #include <krona/snapshot/detail/transfers.hpp>
+#include <krona/snapshot/outputs.hpp>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -10,6 +12,8 @@
 #include <list>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace krona::snapshot {
@@ -63,11 +67,12 @@ public:
 
     /// @brief Saves the owned prefix and boundary suffix under the same name, skipping ghosts.
     /// @tparam T File scalar type.
-    /// @tparam Input Field view, rank-one Kokkos view or component pack.
-    /// @param name Dataset name copied by the writer.
+    /// @tparam Input Field view, rank-one view, component pack or device evaluator.
+    /// @tparam Name Dataset name or group returned by outputs().
+    /// @param name Dataset names copied by the writer.
     /// @param input One row per local cell followed by one row per boundary face.
-    template<class T = StorageReal, class Input>
-    void add_extended(std::string_view name, const Input& input) {
+    template<class T = StorageReal, class Input, class Name>
+    void add_extended(const Name& name, const Input& input) {
         const auto size = block_.cells.count + block_.boundary_faces.count;
         bind<T>(name, input, size, Location::OwnedCells);
         bind<T>(name, input, size, Location::BoundaryFaces, block_.cells.count);
@@ -75,31 +80,34 @@ public:
 
     /// @brief Saves a field with exactly one row per owned cell.
     /// @tparam T File scalar type.
-    /// @tparam Input Field view, rank-one Kokkos view or component pack.
-    /// @param name Dataset name copied by the writer.
+    /// @tparam Input Field view, rank-one view, component pack or device evaluator.
+    /// @tparam Name Dataset name or group returned by outputs().
+    /// @param name Dataset names copied by the writer.
     /// @param input Owned rows in mesh order.
-    template<class T = StorageReal, class Input>
-    void add_owned(std::string_view name, const Input& input) {
+    template<class T = StorageReal, class Input, class Name>
+    void add_owned(const Name& name, const Input& input) {
         bind<T>(name, input, block_.owned_cells.count, Location::OwnedCells);
     }
 
     /// @brief Saves all local cells, including ghost copies.
     /// @tparam T File scalar type.
-    /// @tparam Input Field view, rank-one Kokkos view or component pack.
-    /// @param name Dataset name copied by the writer.
+    /// @tparam Input Field view, rank-one view, component pack or device evaluator.
+    /// @tparam Name Dataset name or group returned by outputs().
+    /// @param name Dataset names copied by the writer.
     /// @param input Owned rows followed by ghost rows.
-    template<class T = StorageReal, class Input>
-    void add_cells(std::string_view name, const Input& input) {
+    template<class T = StorageReal, class Input, class Name>
+    void add_cells(const Name& name, const Input& input) {
         bind<T>(name, input, block_.cells.count, Location::Cells);
     }
 
     /// @brief Saves a boundary-only field.
     /// @tparam T File scalar type.
-    /// @tparam Input Field view, rank-one Kokkos view or component pack.
-    /// @param name Dataset name copied by the writer.
+    /// @tparam Input Field view, rank-one view, component pack or device evaluator.
+    /// @tparam Name Dataset name or group returned by outputs().
+    /// @param name Dataset names copied by the writer.
     /// @param input Boundary rows in mesh order starting at zero.
-    template<class T = StorageReal, class Input>
-    void add_boundary(std::string_view name, const Input& input) {
+    template<class T = StorageReal, class Input, class Name>
+    void add_boundary(const Name& name, const Input& input) {
         bind<T>(name, input, block_.boundary_faces.count, Location::BoundaryFaces);
     }
 
@@ -122,8 +130,7 @@ public:
     void write(const std::filesystem::path& path, io::solver_fields::Step step) const {
         mpi::require(ready_, "Snapshot: finalize before writing");
         mpi::guarded([&] {
-            transfers_.refresh_async(exec_);
-            exec_.fence("snapshot: host fields ready");
+            transfers_.refresh(exec_);
             io::solver_fields::export_fields_hdf5(path, block_, comm_, step, transfers_.fields());
         });
     }
@@ -137,28 +144,61 @@ private:
     Transfers transfers_;                                   ///< Persistent host data and shared device workspace.
     bool ready_ = false;                                    ///< True after collective setup succeeds.
 
-    /// @brief Records a borrowed source slice. No field data is read or allocated here.
-    /// @tparam T File scalar type.
-    /// @tparam Input Source accepted by fields::pack.
-    /// @param name Name within the destination group.
-    /// @param input Source covering the whole expected range.
-    /// @param expected Required source size in rows.
+    /// @brief Maps one file location to its local input indices.
     /// @param location Destination group.
-    /// @param first First source row of this dataset.
-    template<class T, class Input>
-    void bind(std::string_view name, const Input& input, std::uint64_t expected,
-              Location location, std::uint64_t first = 0) {
-        mpi::require(!ready_, "Snapshot: registration is closed");
-        const auto pack = fields::pack(input);
-        mpi::require(pack.size() == expected, "Snapshot: source length does not match field location");
+    /// @param first Offset of the source in the original mesh ordering.
+    /// @return Source row range for this dataset.
+    [[nodiscard]] detail::Rows rows(io::solver_fields::Location location, std::uint64_t first) const {
         const auto count = location == Location::OwnedCells ? block_.owned_cells.count :
                            location == Location::Cells ? block_.cells.count : block_.boundary_faces.count;
-        const detail::Rows rows{static_cast<std::size_t>(first), static_cast<std::size_t>(count)};
-        const auto* direct = detail::contiguous_data<T>(input, pack);
-        const std::string_view key = names_.emplace_back(name);
-        pending_.emplace_back([key, location, pack, direct, rows](Transfers& transfers) {
-            transfers.bind(key, location, pack, direct, rows);
-        });
+        return {static_cast<std::size_t>(first), static_cast<std::size_t>(count)};
+    }
+
+    /// @brief Selects a stored field, a single return value or a group evaluator.
+    /// @tparam T File scalar type.
+    /// @tparam Input Source accepted by fields::pack or a device evaluator.
+    /// @tparam Name Dataset name or group of named outputs.
+    /// @param name Name within the destination group.
+    /// @param input Source covering the requested range.
+    /// @param expected Required size for a stored field.
+    /// @param location Destination group.
+    /// @param first First source row of this dataset.
+    template<class T, class Name, class Input>
+    void bind(const Name& name, const Input& input, std::uint64_t expected,
+              Location location, std::uint64_t first = 0) {
+        mpi::require(!ready_, "Snapshot: registration is closed");
+        const auto range = rows(location, first);
+        if constexpr (!std::is_convertible_v<const Name&, std::string_view>) {
+            compute<T>(name, input, location, range);
+        } else if constexpr (Kokkos::is_view<Input>::value || requires { input.component(0); } ||
+                             requires { input.template component<0>(); }) {
+            const auto pack = fields::pack(input);
+            mpi::require(pack.size() == expected, "Snapshot: source length does not match field location");
+            const auto* direct = detail::contiguous_data<T>(input, pack);
+            const std::string_view key = names_.emplace_back(name);
+            pending_.emplace_back([key, location, pack, direct, range](Transfers& transfers) {
+                transfers.bind(key, location, pack, direct, range);
+            });
+        } else {
+            using Result = std::invoke_result_t<const Input&, std::size_t>;
+            using Values = std::remove_cvref_t<decltype(detail::components(std::declval<Result>()))>;
+            compute<T>(outputs(field<Values::size()>(name)), detail::Single<Input>{input}, location, range);
+        }
+    }
+
+    /// @brief Records one evaluator for a group without evaluating or allocating field data.
+    /// @tparam T Common file scalar type.
+    /// @tparam Widths Component counts in descriptor order.
+    /// @tparam Function Callable taking a mesh row and a writable output object.
+    /// @param group Dataset descriptions.
+    /// @param function Device evaluator copied by value.
+    /// @param location Destination group.
+    /// @param range Source rows for this location.
+    template<class T, std::size_t... Widths, class Function>
+    void compute(const Outputs<Widths...>& group, const Function& function, Location location, detail::Rows range) {
+        std::array<std::string_view, sizeof...(Widths)> keys;
+        for (std::size_t i = 0; i < keys.size(); ++i) keys[i] = names_.emplace_back(group.names[i]);
+        pending_.emplace_back(detail::Registration<T, Function, Widths...>{keys, location, range, function});
     }
 };
 

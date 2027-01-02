@@ -1,10 +1,11 @@
 #pragma once
 
 #include <krona/fields/transfer.hpp>
-#include <krona/io/solver_fields/hdf5.hpp>
+#include <krona/snapshot/detail/computed.hpp>
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -12,12 +13,6 @@
 #include <vector>
 
 namespace krona::snapshot::detail {
-
-/// @brief One contiguous range of local rows in a borrowed source.
-struct Rows {
-    std::size_t first;  ///< Source index of the first row.
-    std::size_t count;  ///< Number of rows in the file slice.
-};
 
 /// @brief Finds data already in file order. Separate pack components may belong to different allocations.
 /// @tparam T Output scalar type.
@@ -48,7 +43,7 @@ const T* contiguous_data(const Input& input, const Pack& pack) {
 /// @param exec Instance shared with the producer.
 /// @param pack Complete local input.
 /// @param rows Source range.
-/// @param buffer Destination with exactly enough space for this range.
+/// @param buffer Destination with exactly enough space for this range (slice of scratch buffer).
 /// @param indices Compile-time list of components.
 template<class Exec, class Pack, class Buffer, std::size_t... I>
 void pack_async(const Exec& exec, const Pack& pack, Rows rows, Buffer buffer, std::index_sequence<I...> /*indices*/) {
@@ -88,12 +83,13 @@ template<class Exec>
 class Transfers {
     using Space = typename Exec::memory_space;
     using Scratch = Kokkos::View<unsigned char*, Space>;
-    using Operation = std::function<void(const Exec&, const Scratch&)>;
+    using Status = diagnostics::Status<Exec, Errors>;
+    using Operation = std::function<void(const Exec&, const Scratch&, Flags)>;
     static constexpr bool on_host = std::is_same_v<Space, Kokkos::HostSpace>;
 
 public:
     /// @brief Sets the maximum number of bytes shared by packed device transfers.
-    /// @param limit Maximum scratch size. Zero lets the largest slice determine the size.
+    /// @param limit Maximum scratch size (in bytes). Zero lets the largest slice determine the size.
     explicit Transfers(std::size_t limit) : limit_(limit) {}
 
     /// @brief Binds one dataset to a borrowed host range or a persistent staging buffer.
@@ -126,17 +122,60 @@ public:
         fields_.push_back({name, location, width, std::span<const T>{data, size}});
     }
 
+    /// @brief Adds one group of computed datasets backed by a single host allocation.
+    /// @tparam T File scalar type.
+    /// @tparam Widths Component counts of the group.
+    /// @tparam Function Device evaluator writing every output for one source row.
+    /// @param names Stable dataset names in evaluation order.
+    /// @param location File group receiving all results.
+    /// @param rows Source indices for this location.
+    /// @param function Evaluator copied into the persistent operation.
+    template<class T, std::size_t... Widths, class Function>
+    void compute(const std::array<std::string_view, sizeof...(Widths)>& names,
+                 io::solver_fields::Location location, Rows rows, const Function& function) {
+        static_assert(std::is_constructible_v<decltype(io::solver_fields::WriteField::values), std::span<const T>>,
+                      "Snapshot: unsupported file scalar type");
+        using Group = Computed<Widths...>;
+        using Host = Kokkos::View<T*, Kokkos::HostSpace>;
+        
+        const auto base = fields_.size();
+        const auto size = mpi::checked_product(rows.count, Group::width);
+        const auto bytes = mpi::checked_product(size, sizeof(T));
+        Host host;
+        if (size != 0) {
+            needs_status_ = true;
+            host = Host(Kokkos::view_alloc(Kokkos::WithoutInitializing, "snapshot/computed"), size);
+            if constexpr (!on_host) reserve(bytes, Group::width * sizeof(T));
+            operations_.emplace_back(ComputeOperation<T, Function, Widths...>{host, function, rows, base});
+        }
+        std::span<const T> remaining{host.data(), size};
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            const auto width = Group::widths[i];
+            const auto count = rows.count * width;
+            fields_.push_back({names[i], location, width, remaining.first(count)});
+            remaining = remaining.subspan(count);
+        }
+    }
+
     /// @brief Allocates the shared workspace once all requirements are known.
     /// @param exec Instance used for the allocation.
     void allocate(const Exec& exec) {
+        if (needs_status_) status_.emplace(exec);
         if (scratch_bytes_ != 0)
             scratch_ = Scratch(Kokkos::view_alloc(exec, Kokkos::WithoutInitializing, "snapshot/packed"), scratch_bytes_);
     }
 
-    /// @brief Queues all refreshes. The same instance orders each copy before the next scratch use.
+    /// @brief Refreshes all host buffers and waits once for the data and any evaluator errors.
     /// @param exec Instance shared with the solver.
-    void refresh_async(const Exec& exec) const {
-        for (const auto& operation : operations_) operation(exec, scratch_);
+    void refresh(const Exec& exec) const {
+        Flags flags{};
+        if (status_) {
+            status_->begin_async();
+            flags = status_->device_flags(exec);
+        }
+        for (const auto& operation : operations_) operation(exec, scratch_, flags);
+        if (status_) check_results(status_->check(), fields_);
+        else exec.fence("snapshot: host fields ready");
     }
 
     /// @brief Returns the file descriptors in registration order.
@@ -149,6 +188,20 @@ private:
     Scratch scratch_;                                     ///< Reused from offset zero for every packed chunk.
     std::vector<Operation> operations_;                   ///< Each queued operation owns its host view.
     std::vector<io::solver_fields::WriteField> fields_;   ///< File descriptors borrowing names and data.
+
+    bool needs_status_ = false;                           ///< At least one evaluator has local rows.
+    mutable std::optional<Status> status_;                ///< One reusable diagnostic batch per writer.
+
+    /// @brief Reserves a share of the common workspace, rounded down to whole rows.
+    /// @param bytes Total size of this local slice.
+    /// @param row_bytes Bytes in one row of all outputs produced together.
+    /// @return Maximum number of rows to process per kernel.
+    std::size_t reserve(std::size_t bytes, std::size_t row_bytes) {
+        const auto capacity = (limit_ ? std::min(limit_, bytes) : bytes) / row_bytes;
+        mpi::require(capacity > 0, "Snapshot: scratch limit cannot hold one output row");
+        scratch_bytes_ = std::max(scratch_bytes_, capacity * row_bytes);
+        return capacity;
+    }
 
     /// @brief Builds a refresh operation for nonempty data that cannot be borrowed by HDF5.
     /// @tparam T Output scalar type.
@@ -164,20 +217,17 @@ private:
         using Host = Kokkos::View<T*, Kokkos::HostSpace>;
         Host host(Kokkos::view_alloc(Kokkos::WithoutInitializing, "snapshot/host"), size);
         if constexpr (on_host) {
-            operations_.emplace_back([host, pack, rows](const Exec& exec, const Scratch&) {
+            operations_.emplace_back([host, pack, rows](const Exec& exec, const Scratch&, Flags) {
                 pack_async(exec, pack, rows, host, std::make_index_sequence<Pack::components>{});
             });
         } else if (direct) {
             using Source = Kokkos::View<const T*, Space, Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
-            operations_.emplace_back([host, source = Source(direct, size)](const Exec& exec, const Scratch&) {
+            operations_.emplace_back([host, source = Source(direct, size)](const Exec& exec, const Scratch&, Flags) {
                 Kokkos::deep_copy(exec, host, source);
             });
         } else {
-            constexpr auto row_bytes = Pack::components * sizeof(T);
-            const auto capacity = (limit_ ? std::min(limit_, bytes) : bytes) / row_bytes;
-            mpi::require(capacity > 0, "Snapshot: scratch limit cannot hold one output row");
-            scratch_bytes_ = std::max(scratch_bytes_, capacity * row_bytes);
-            operations_.emplace_back([host, pack, rows, capacity](const Exec& exec, const Scratch& scratch) {
+            const auto capacity = reserve(bytes, Pack::components * sizeof(T));
+            operations_.emplace_back([host, pack, rows, capacity](const Exec& exec, const Scratch& scratch, Flags) {
                 using Buffer = Kokkos::View<T*, Space, Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
                 // The Kokkos allocation base is aligned for every supported scalar type.
                 const Buffer buffer(reinterpret_cast<T*>(scratch.data()), capacity * Pack::components);
