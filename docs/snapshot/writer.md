@@ -51,6 +51,72 @@ writer.add_cells<std::int64_t>("cell_id", ids);                 // C rows, inclu
 
 The input length must match the selected range exactly. A pack uses the shortest input length. The writer preserves component order and converts each component directly to the file type. The default is `StorageReal`. Use `writer.add<T>(field)` or the corresponding explicit overload to choose a supported floating-point or integer type. For exact integer IDs choose the matching integer type. Integer output requires integer inputs. Choose a type that can represent the values.
 
+## Compute fields when saving
+
+A device evaluator can replace the input view in `add_owned`, `add_cells`, `add_boundary` or `add_extended`. The writer copies the evaluator during registration and invokes it only during `write()`. Store current inputs in views. Scalars captured by value keep their registration-time values.
+
+For a single field, return the result from a const device function. The writer infers the number of components.
+
+```cpp
+const auto u = velocity.view();
+writer.add_extended("speed", KOKKOS_LAMBDA(std::size_t i) {
+    const auto x = u(i, 0);
+    const auto y = u(i, 1);
+    const auto z = u(i, 2);
+    return Kokkos::sqrt(x*x + y*y + z*z);
+});
+```
+
+| Method | Input index passed to the evaluator |
+| --- | --- |
+| `add_owned` | Owned cell in [0, O) |
+| `add_cells` | Local cell in [0, C), including ghosts |
+| `add_boundary` | Boundary face in [0, B) |
+| `add_extended` | Owned cell in [0, O) or boundary entry in [C, C + B) |
+
+For example, the first boundary input to `speed` is `u(C, ...)`. The evaluator never reads a ghost row. It must be safe to call on every selected index, including boundary entries. The writer cannot check the lengths of views inside a functor.
+
+Supported results are arithmetic scalars, `Kokkos::Array<T, N>`, `math::Vector3`, `math::Matrix3`, `math::StaticMatrix` and `math::SymmetricTensor3`. Arrays keep their element order. Matrices use row-major order. A symmetric tensor stores six entries in xx, yy, zz, xy, xz, yz order.
+
+### Return several fields in one pass
+
+Use `outputs(...)` when several fields share a calculation. Each `field<N>` gives a dataset name and its component count. The default width is one. Here `sample(b)` returns a vector and two scalars for a boundary face.
+
+```cpp
+template<class Sample>
+struct WallOutput {
+    Sample sample;
+
+    template<class Output>
+    KOKKOS_INLINE_FUNCTION void operator()(std::size_t b, Output out) const {
+        const auto wall = sample(b);
+        if (!wall.valid) return out.fail();
+        out.template set<0>(wall.shear);
+        out.template set<1>(wall.friction_velocity);
+        out.template set<2>(wall.y_plus);
+    }
+};
+```
+
+Register the group before `finalize()`. The sample function supplies valid zeros on faces that are not walls if those rows should contain zeros.
+
+```cpp
+namespace snap = krona::snapshot;
+writer.add_boundary(
+    snap::outputs(snap::field<3>("wall_shear_stress"),
+                  snap::field("friction_velocity"),
+                  snap::field("y_plus")),
+    WallOutput{sample});
+```
+
+The writer invokes the evaluator once per selected row. Each `set<I>(value)` fills one field in declaration order, starting with index zero. Calls can appear in any order. Set every result exactly once per row. The compiler checks widths and indices. All fields in a group share the output scalar type. For example, `add_boundary<float>(...)` selects 32-bit floats for the group.
+
+### Report invalid results
+
+Call `out.fail()` and return when an input cannot produce a valid row. Use `out.template fail<I>()` to identify a specific result. A group with one field also supports this interface. An omitted or repeated assignment, a nonfinite component, or a value outside the output range rejects the write. Integer outputs require integer values. Floating-point rounding is allowed.
+
+Computed fields share one [diagnostic batch](../diagnostics/diagnostics.md) per write. The host checks it before entering collective file I/O. A failure reports the dataset name and stops the MPI job. Stored fields keep their direct transfer rules.
+
 ## Memory and synchronization
 
 `finalize()` allocates the field buffers. Every `write()` reuses them. Contiguous scalars and tightly packed row-major field views with the requested type use a direct host span on the CPU or a direct copy to the host on a separate device. Strided fields, structure-of-arrays fields, type conversions and multi-component packs use the field transfer kernels. They pack directly into host output on the CPU.
@@ -61,4 +127,6 @@ On a separate device, all packed transfers share one workspace. By default its s
 krona::snapshot::Writer writer(exec, block, comm, {.max_scratch_bytes = 64u * 1024u * 1024u});
 ```
 
-The workspace must fit one complete row of every packed output. Large slices use multiple whole-row transfers. Each copy runs on the same instance before the next chunk reuses the memory. The writer fences that instance once before handing the host spans to collective I/O. The limit applies only to device packing. All host spans remain available together for the file write. File creation, metadata validation and HDF5 can allocate memory on each call.
+Computed groups write directly to persistent host buffers on the CPU. On a separate device, they use the same workspace as packed fields. Each result occupies a contiguous range within a chunk, so the host receives its values in file order without a second packing kernel.
+
+The workspace must fit one complete row of every packed output. For a group, add the component counts and multiply by the output scalar size. The wall example requires five scalars per row. Large slices use multiple whole-row transfers. Each copy runs on the same instance before the next chunk reuses the memory. The writer fences that instance once before handing the host spans to collective I/O. The limit applies only to device packing. All host spans remain available together for the file write. File creation, metadata validation and HDF5 can allocate memory on each call.

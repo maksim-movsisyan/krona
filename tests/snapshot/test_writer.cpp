@@ -1,6 +1,6 @@
 #include <harness/runner.hpp>
 #include <krona/mpi/collectives.hpp>
-#include <krona/snapshot/writer.hpp>
+#include "fixtures.hpp"
 
 #include <array>
 #include <chrono>
@@ -16,47 +16,9 @@ namespace f = krona::fields;
 namespace io = krona::io::solver_fields;
 namespace mpi = krona::mpi;
 namespace snapshot = krona::snapshot;
-using Block = krona::io::solver_mesh::BlockLayout;
+using namespace krona::test::snapshots;
 using Space = Exec::memory_space;
 using io::Location;
-
-/// @brief Reverses block order and gives only block zero a boundary.
-/// @param comm Test communicator.
-/// @return Layout with three owned cells and two ghosts per rank.
-Block layout(mpi::CommView comm) {
-    Block block;
-    block.decomposition_id[0] = 1;
-    block.blocks = comm.size();
-    block.rank = comm.rank();
-    block.block = block.blocks - 1 - block.rank;
-    const auto b = static_cast<std::uint64_t>(block.block);
-    const auto n = static_cast<std::uint64_t>(block.blocks);
-    block.owned_cells = {3 * b, 3, 3 * n};
-    block.cells = {5 * b, 5, 5 * n};
-    block.boundary_faces = {b ? 2u : 0u, b ? 0u : 2u, 2};
-    return block;
-}
-
-std::size_t allocations = 0;
-
-/// @brief Counts named staging allocations on the host and device.
-void count_buffers(Kokkos::Tools::SpaceHandle, const char* name, const void*, std::uint64_t) {
-    if (name && std::string_view{name}.starts_with("snapshot/")) ++allocations;
-}
-
-/// @brief Installs the counter only while this test owns the execution instance.
-struct AllocationCounter {
-    Kokkos::Tools::allocateDataFunction previous = Kokkos::Tools::Experimental::get_callbacks().allocate_data; ///< Saved hook.
-
-    /// @brief Starts counting writer allocations.
-    AllocationCounter() {
-        allocations = 0;
-        Kokkos::Tools::Experimental::set_allocate_data_callback(count_buffers);
-    }
-
-    /// @brief Restores the profiling hook.
-    ~AllocationCounter() { Kokkos::Tools::Experimental::set_allocate_data_callback(previous); }
-};
 
 /// @brief Reads a saved step through the independent host API and checks every row and component.
 /// @param path Saved file.
@@ -215,6 +177,8 @@ void reject(const Exec& exec) {
     if constexpr (error == Error::Schema) writer.add_owned(comm.rank() ? "q" : "p", p.view());
     else writer.add(p);
     writer.finalize();
+    // The root owns the reference schema. Keep it out of MPI_Finalize while a peer reports a mismatch.
+    if constexpr (error == Error::Schema) mpi::barrier(comm);
     if constexpr (error == Error::Twice) writer.finalize();
     if constexpr (error == Error::LateAdd) writer.add(p);
 }
