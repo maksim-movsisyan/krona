@@ -2,6 +2,7 @@
 
 #include <krona/io/solver_fields/hdf5.hpp>
 #include <krona/snapshot/detail/kernels.hpp>
+#include <krona/snapshot/detail/layout.hpp>
 
 #include <algorithm>
 #include <array>
@@ -11,12 +12,6 @@
 #include <utility>
 
 namespace krona::snapshot::detail {
-
-/// @brief One contiguous range of local rows in a source.
-struct Rows {
-    std::size_t first;  ///< Source index of the first row.
-    std::size_t count;  ///< Number of rows in the file slice.
-};
 
 /// @brief Checks failed datasets after the single batch synchronization.
 /// @param report Completed diagnostics for the current write.

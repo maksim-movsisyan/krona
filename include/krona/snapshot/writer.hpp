@@ -2,13 +2,13 @@
 
 #include <krona/fields/field_storage.hpp>
 #include <krona/snapshot/detail/transfers.hpp>
+#include <krona/snapshot/options.hpp>
 #include <krona/snapshot/outputs.hpp>
 
 #include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <limits>
 #include <list>
 #include <string>
 #include <string_view>
@@ -17,11 +17,6 @@
 #include <vector>
 
 namespace krona::snapshot {
-
-/// @brief Storage limits for one writer on one rank.
-struct Options {
-    std::size_t max_scratch_bytes = 0; ///< Zero uses the largest packed device slice. A limit must fit one row.
-};
 
 /// @brief Binds solver fields once and saves their current values at each selected step.
 /// @details All ranks register the same ordered datasets, including ranks with no local rows.
@@ -41,9 +36,7 @@ public:
     Writer(const Exec& exec, const io::solver_mesh::BlockLayout& block, mpi::CommView comm, Options options = {})
         : exec_(exec), block_(block), comm_(comm), transfers_(options.max_scratch_bytes) {
         execution::require_kokkos();
-        constexpr auto limit = std::numeric_limits<std::size_t>::max();
-        mpi::require(block.owned_cells.count <= block.cells.count && block.cells.count <= limit &&
-                     block.boundary_faces.count <= limit - block.cells.count, "Snapshot: invalid local row counts");
+        detail::validate_layout(block);
     }
 
     Writer(const Writer&) = delete;
@@ -144,16 +137,6 @@ private:
     Transfers transfers_;                                   ///< Persistent host data and shared device workspace.
     bool ready_ = false;                                    ///< True after collective setup succeeds.
 
-    /// @brief Maps one file location to its local input indices.
-    /// @param location Destination group.
-    /// @param first Offset of the source in the original mesh ordering.
-    /// @return Source row range for this dataset.
-    [[nodiscard]] detail::Rows rows(io::solver_fields::Location location, std::uint64_t first) const {
-        const auto count = location == Location::OwnedCells ? block_.owned_cells.count :
-                           location == Location::Cells ? block_.cells.count : block_.boundary_faces.count;
-        return {static_cast<std::size_t>(first), static_cast<std::size_t>(count)};
-    }
-
     /// @brief Selects a stored field, a single return value or a group evaluator.
     /// @tparam T File scalar type.
     /// @tparam Input Source accepted by fields::pack or a device evaluator.
@@ -167,7 +150,7 @@ private:
     void bind(const Name& name, const Input& input, std::uint64_t expected,
               Location location, std::uint64_t first = 0) {
         mpi::require(!ready_, "Snapshot: registration is closed");
-        const auto range = rows(location, first);
+        const auto range = detail::local_rows(block_, location, first);
         if constexpr (!std::is_convertible_v<const Name&, std::string_view>) {
             compute<T>(name, input, location, range);
         } else if constexpr (Kokkos::is_view<Input>::value || requires { input.component(0); } ||
