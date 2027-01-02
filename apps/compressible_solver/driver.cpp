@@ -2,7 +2,6 @@
 #include "cli.hpp"
 #include "initial_field.hpp"
 #include "molecular_properties.hpp"
-#include "output.hpp"
 
 #include <krona/boundary/physical/config.hpp>
 #include <krona/boundary/physical/tabulated_config.hpp>
@@ -12,10 +11,11 @@
 #include <krona/mesh/device/aux_storage.hpp>
 #include <krona/mesh/device/mesh_storage.hpp>
 #include <krona/mpi/collectives.hpp>
+#include <krona/snapshot/schedule.hpp>
+#include <krona/snapshot/writer.hpp>
 #include <krona/solvers/compressible/solver.hpp>
 #include <krona/transport/compressible/config.hpp>
 
-#include "../field_snapshot.hpp"
 #include "../krona.hpp"
 
 #include <array>
@@ -75,9 +75,7 @@ int solve(const Options& options, mpi::CommView comm) {
     const auto config = ct::read_config(options.config, comm);
     const auto bc_config = ph::read_config(options.boundary, comm);
     const auto output_directory = options.output_directory.empty()
-        ? config.output.directory
-        : std::filesystem::path{options.output_directory};
-    const bool write_output = !output_directory.empty();
+        ? config.output.directory : std::filesystem::path{options.output_directory};
 
     // initialize perfect gas and molecular properties policies
     const Gas gas{compute_value(config.gamma, "Flow: gamma is unrepresentable"),
@@ -94,7 +92,6 @@ int solve(const Options& options, mpi::CommView comm) {
     io::solver_mesh::BlockLayout block;
     const auto host = io::solver_mesh::import_mesh_hdf5(options.mesh, comm, block);
     mpi::require(host.n_cells_g > 0, "Flow: solver mesh must contain cells");
-    if (write_output) create_snapshot_directory(output_directory, comm);
 
     // build host auxiliary geometry and connectivity
     const auto geometry_mask = gr::requirements(settings.gradient).geometry;
@@ -143,13 +140,15 @@ int solve(const Options& options, mpi::CommView comm) {
         constexpr auto invalid = "Flow: initial state is unrepresentable";
         const flow::Primitive<Real, true> reference{
             compute_value(initial.pressure, invalid),
-            {compute_value(initial.velocity[0], invalid), compute_value(initial.velocity[1], invalid),
-             compute_value(initial.velocity[2], invalid)},
+            {compute_value(initial.velocity[0], invalid), 
+                       compute_value(initial.velocity[1], invalid),
+                       compute_value(initial.velocity[2], invalid)},
             compute_value(initial.temperature, invalid)};
         flow::initialize_from_primitive(exec, conserved, primitives, gas,
             KOKKOS_LAMBDA(std::size_t) { return reference; });
     } else {
-        initial_step = initialize_from_snapshot(exec, initial.snapshot, block, comm, conserved, primitives, gas);
+        initial_step = initialize_from_snapshot(exec, initial.snapshot, block, comm, conserved,
+                                                pressure, velocity, temperature, gas);
     }
 
     Solver solver(host, mesh_view, connectivity.view(), geometry.view(), device.halo_plan(),
@@ -175,15 +174,20 @@ int solve(const Options& options, mpi::CommView comm) {
     const auto observe = [&](int index, const cs::IterationResult& iteration) {
         if (settings.measure_iteration_time) report_iteration(index, iteration, comm);
     };
-    SnapshotWriter snapshot(exec, block);
-    if (write_output)
-        register_solution(snapshot, primitives, grad_p.view(), grad_u.view(), grad_t.view(), config.output.gradients);
+    const auto files = snapshot::Schedule::prepare(comm, output_directory, std::string{flow_name} + ".h5",
+                                                    static_cast<std::uint64_t>(config.output.every));
+    snapshot::Writer writer(exec, block, comm);
+    if (files.enabled()) {
+        writer.add(pressure, velocity, temperature);
+        if (config.output.gradients) writer.add(grad_p, grad_u, grad_t);
+        writer.finalize();
+    }
 
-    const std::string final_name = std::string{flow_name} + ".h5";
     if (!settings.time) {
         const auto result = solver.solve_steady(boundary, observe);
-        if (write_output)
-            snapshot.write(output_directory / final_name, {static_cast<std::uint64_t>(result.updates), 0, 0}, comm);
+        const io::solver_fields::Step saved{static_cast<std::uint64_t>(result.updates), 0, 0};
+        const auto path = files.path(saved, true);
+        if (!path.empty()) writer.write(path, saved);
         if (root)
             std::fprintf(stderr, "KRONA %s: %s after %d updates, spatial residual %.9e -> %.9e\n",
                          program, result.converged ? "converged" : "iteration limit reached", result.updates,
@@ -193,10 +197,9 @@ int solve(const Options& options, mpi::CommView comm) {
 
     const bool restarting = initial_step.dt > 0;
     const auto steps = static_cast<std::uint64_t>(config.steps);
-    const auto start_step = restart_offset(initial_step, steps);
+    const auto start_step = snapshot::restart_offset(initial_step, steps);
     solver.initialize_history(restarting ? initial_step.time : 0.0);
 
-    const auto every = static_cast<std::uint64_t>(config.output.every);
     std::uint64_t limited_steps = 0;
     for (std::uint64_t index = 0; index < steps; ++index) {
         const auto accepted = start_step + index + 1;
@@ -214,10 +217,9 @@ int solve(const Options& options, mpi::CommView comm) {
                          result.converged ? "converged" : "iteration limit reached", result.updates,
                          result.initial_residual, result.final_residual);
         }
-        const bool final = index + 1 == steps;
-        const auto path = snapshot_path(output_directory, final_name, every, accepted, final);
-        if (!path.empty())
-            snapshot.write(path, {accepted, step.time, settings.time->dt}, comm);
+        const io::solver_fields::Step saved{accepted, step.time, settings.time->dt};
+        const auto path = files.path(saved, index + 1 == steps);
+        if (!path.empty()) writer.write(path, saved);
     }
     if (root)
         std::fprintf(stderr, "KRONA %s: completed %d physical step(s) at t=%.17g, %llu accepted at the iteration limit\n",

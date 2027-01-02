@@ -1,11 +1,14 @@
 #pragma once
 
-#include "../snapshot_writer.hpp"
 #include <krona/boundary/physical/config.hpp>
 #include <krona/fields/field_storage.hpp>
 #include <krona/mesh/device/aux_view.hpp>
 #include <krona/mesh/device/mesh_view.hpp>
+#include <krona/snapshot/writer.hpp>
 #include <krona/transport/incompressible/config.hpp>
+
+#include <cstdint>
+#include <vector>
 
 namespace krona::apps::incompressible_solver {
 
@@ -22,40 +25,26 @@ struct WallPatches {
     void prepare(const mesh::host::MeshPart& host, mesh::host::MeshAuxConnectivity& connectivity,
                  mesh::host::MeshAuxGeometry& geometry, const boundary::physical::Configuration& bc,
                  mesh::host::WallDistanceMethod method, mpi::CommView comm);
+
+    /// @brief Uploads the no-slip selection once for a series of snapshots.
+    /// @param host Grouped mesh used to prepare the wall distance.
+    /// @param exec Writer execution instance.
+    /// @return Managed mask in boundary order. The wall evaluator retains its allocation.
+    [[nodiscard]] Kokkos::View<const std::uint8_t*, execution::MemorySpace>
+    mask(const mesh::host::MeshPart& host, const execution::ExecutionSpace& exec) const;
 };
 
-/// @brief Owns reusable output buffers for quantities derived from the accepted fields.
-class TurbulenceOutput {
-    using Exec = execution::ExecutionSpace;
-    using Space = Exec::memory_space;
-    using Scalar = fields::FieldStorage<StorageReal, 1, Exec>;
-
-public:
-    /// @brief Registers cell and boundary quantities with the snapshot writer.
-    /// @param exec Instance used by the flow solver.
-    /// @param host Local mesh with grouped faces.
-    /// @param walls Patch flags used for wall distance.
-    /// @param writer Writer borrowing the fields until the final snapshot.
-    TurbulenceOutput(const Exec& exec, const mesh::host::MeshPart& host, const WallPatches& walls,
-                     SnapshotWriter<Exec>& writer);
-
-    /// @brief Computes viscosity and wall data only when a snapshot is due.
-    /// @param mesh,geometry Mesh normals and wall-normal cell heights.
-    /// @param gradient Velocity derivatives including boundary samples.
-    /// @param eddy Current dynamic eddy viscosity.
-    /// @param rho,mu Constant density and molecular dynamic viscosity.
-    void refresh(mesh::device::MeshView<Space> mesh, mesh::device::AuxGeometryView<Space> geometry,
-                 fields::FieldStorage<StorageReal, 9, Exec>::view_type gradient,
-                 fields::FieldStorage<ComputeReal, 1, Exec>::const_view_type eddy, ComputeReal rho, ComputeReal mu);
-
-private:
-    Exec exec_;                                        ///< Same instance as the snapshot transfers.
-    Kokkos::View<std::uint8_t*, Space> wall_;          ///< One flag per boundary face.
-    Scalar viscosity_;                                 ///< Dynamic eddy viscosity in output precision.
-    Scalar ratio_;                                     ///< Eddy viscosity divided by molecular viscosity.
-    fields::FieldStorage<StorageReal, 3, Exec> shear_; ///< Tangential force per area exerted on the wall.
-    Scalar friction_;                                  ///< Friction velocity.
-    Scalar y_plus_;                                    ///< Owner height in wall units.
-};
+/// @brief Registers viscosity and wall quantities evaluated only when saving an accepted state.
+/// @param writer Writer borrowing the solver fields and mesh views.
+/// @param mesh,geometry Grouped mesh and normal owner heights.
+/// @param wall No-slip mask in boundary face order.
+/// @param gradient Extended velocity derivatives.
+/// @param eddy Current dynamic eddy viscosity.
+/// @param rho,mu Constant density and molecular dynamic viscosity.
+void add_turbulence_output(snapshot::Writer<>& writer, mesh::device::MeshView<> mesh,
+                           mesh::device::AuxGeometryView<> geometry,
+                           Kokkos::View<const std::uint8_t*, execution::MemorySpace> wall,
+                           fields::FieldStorage<StorageReal, 9>::view_type gradient,
+                           fields::FieldStorage<ComputeReal, 1>::const_view_type eddy, ComputeReal rho, ComputeReal mu);
 
 } // namespace krona::apps::incompressible_solver
