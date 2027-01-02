@@ -120,3 +120,31 @@ reader_reject(overflow "field 'p' contains nonfinite or out-of-range values")
 reader_reject(nonfinite "field 'p' contains nonfinite or out-of-range values")
 reader_reject(mesh "different mesh decomposition")
 reader_reject(duplicate "duplicate field name")
+
+add_executable(krona_test_snapshot_schedule test_schedule.cpp)
+target_link_libraries(krona_test_snapshot_schedule PRIVATE krona_test_harness krona::snapshot)
+
+foreach(ranks IN ITEMS 1 4)
+    krona_add_test(
+        NAME "snapshot.schedule.paths.np${ranks}"
+        TARGET krona_test_snapshot_schedule
+        CASE paths
+        RANKS "${ranks}"
+        LABELS "snapshot;mpi"
+        TIMEOUT 30)
+endforeach()
+
+function(schedule_reject case diagnostic ranks)
+    krona_add_expect_failure_test(
+        NAME "snapshot.schedule.reject_${case}"
+        TARGET krona_test_snapshot_schedule
+        CASE "${case}"
+        EXPECT "${diagnostic}"
+        RANKS "${ranks}"
+        LABELS "snapshot;contract"
+        TIMEOUT 30)
+endfunction()
+
+schedule_reject(overflow "physical step index overflow" 1)
+schedule_reject(filename "expected a final filename" 1)
+schedule_reject(mismatch "schedule differs across ranks" 2)

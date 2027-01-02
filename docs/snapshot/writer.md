@@ -79,8 +79,6 @@ Supported results are arithmetic scalars, `Kokkos::Array<T, N>`, `math::Vector3`
 
 ### Return several fields in one pass
 
-For turbulence fields, see the [viscosity and wall outputs](../transport/turbulence/transport-turbulence.md#snapshot-output).
-
 Use `outputs(...)` when several fields share a calculation. Each `field<N>` gives a dataset name and its component count. The default width is one. Here `sample(b)` returns a vector and two scalars for a boundary face.
 
 ```cpp
